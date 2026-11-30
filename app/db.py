@@ -3338,6 +3338,15 @@ async def get_app_setting(key: str, default: str = "") -> str:
         return row.value if row else default
 
 
+async def get_app_settings(defaults: dict[str, str]) -> dict[str, str]:
+    """Read related settings together, without caching access decisions."""
+    async with SessionLocal() as session:
+        rows = await session.execute(
+            select(AppSetting.key, AppSetting.value).where(AppSetting.key.in_(defaults))
+        )
+        return {**defaults, **dict(rows.all())}
+
+
 async def set_app_setting(key: str, value: str) -> None:
     async with SessionLocal() as session:
         row = await session.get(AppSetting, key)

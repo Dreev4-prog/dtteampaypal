@@ -25,6 +25,7 @@ from app.miniapp_transport import SurfaceStorage, WebTransport
 from app.i18n import LanguageContext, LanguageTransport
 from app.bot_commands import commands_for
 from app.onboarding import OnboardingMiddleware
+from app.telegram_media import PhotoCacheTransport
 
 
 async def retry_telegram_startup(operation, label: str):
@@ -91,6 +92,7 @@ async def main() -> None:
     try:
         bot.session.middleware(LanguageTransport())
         bot.session.middleware(WebTransport())
+        bot.session.middleware(PhotoCacheTransport())
         dp = Dispatcher(storage=SurfaceStorage())
         dp.update.outer_middleware(LanguageContext())
         dp.update.outer_middleware(OnboardingMiddleware())

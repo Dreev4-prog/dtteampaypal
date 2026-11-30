@@ -7244,6 +7244,9 @@ async def broadcast_no_photo(callback: CallbackQuery, state: FSMContext) -> None
 @router.callback_query(F.data == "broadcast_send")
 async def broadcast_send(callback: CallbackQuery, state: FSMContext) -> None:
     if not is_admin(callback.from_user.id): await callback.answer("Нет доступа", show_alert=True); return
+    # Delivery to hundreds of recipients outlives Telegram's callback deadline.
+    # The completion report below is a normal message, not a second callback.
+    await callback.answer()
     data=await state.get_data(); ids=await list_approved_user_ids(); sent=failed=0
     for uid in ids:
         try:
@@ -7259,7 +7262,6 @@ async def broadcast_send(callback: CallbackQuery, state: FSMContext) -> None:
         f"✅ Доставлено: <b>{sent}</b>\n❌ Не доставлено: <b>{failed}</b>",
         reply_markup=content_menu(has_image),
     )
-    await callback.answer("Рассылка завершена")
 
 
 @router.callback_query(F.data == "broadcast_cancel")

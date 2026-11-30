@@ -131,6 +131,8 @@ async def runtime():
     dp.update.outer_middleware(OnboardingMiddleware())
     fake.middleware(LanguageTransport())
     fake.middleware(WebTransport())
+    from app.telegram_media import PhotoCacheTransport
+    fake.middleware(PhotoCacheTransport())
     bot = Bot(TEST_TOKEN, session=fake, default=DefaultBotProperties(parse_mode="HTML"))
     bot._me = User(id=bot.id, is_bot=True, first_name="DT TEST", username="DT_TEST_BOT")
     app = create_app(bot, dp)

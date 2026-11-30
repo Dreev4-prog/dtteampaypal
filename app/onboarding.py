@@ -16,11 +16,12 @@ _check_locks = WeakValueDictionary()
 
 
 async def configuration():
-    enabled = await db.get_app_setting("dt_subscription_required", "0") == "1"
-    if not enabled:
+    config = await db.get_app_settings({"dt_subscription_required": "0",
+        "dt_subscription_channel": "", "dt_subscription_invite": ""})
+    if config["dt_subscription_required"] != "1":
         return None
-    channel = await db.get_app_setting("dt_subscription_channel", "")
-    invite = await db.get_app_setting("dt_subscription_invite", "")
+    channel = config["dt_subscription_channel"]
+    invite = config["dt_subscription_invite"]
     return {"channel": int(channel) if channel.lstrip("-").isdigit() else None, "invite": invite}
 
 

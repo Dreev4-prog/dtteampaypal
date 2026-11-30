@@ -1,0 +1,80 @@
+"""Reuse Telegram's uploaded photos and measure API latency without user data."""
+import asyncio
+import logging
+import time
+from collections import OrderedDict
+from pathlib import Path
+from weakref import WeakValueDictionary
+
+from aiogram.client.session.middlewares.base import BaseRequestMiddleware
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import FSInputFile, InputMediaPhoto, Message
+
+log = logging.getLogger(__name__)
+
+
+class PhotoCacheTransport(BaseRequestMiddleware):
+    def __init__(self):
+        self.files = OrderedDict()
+        self.locks = WeakValueDictionary()
+
+    async def __call__(self, make_request, bot, method):
+        from app.miniapp_transport import web_context
+        ctx = web_context.get()
+        if ctx and (getattr(method, "chat_id", None) == ctx.user.id
+                    or method.__api_method__ == "answerCallbackQuery"):
+            return await make_request(bot, method)
+        media = getattr(method, "media", None)
+        source = (media.media if isinstance(media, InputMediaPhoto) else
+                  getattr(method, "photo", None))
+        if not isinstance(source, FSInputFile):
+            return await self.request(make_request, bot, method)
+        path = Path(source.path).resolve()
+        stat = path.stat()
+        key = (bot.id, str(path), stat.st_mtime_ns, stat.st_size)
+
+        async def deliver():
+            cached = self.files.get(key)
+            outgoing = method
+            if cached:
+                outgoing = method.model_copy(update={
+                    "media": media.model_copy(update={"media": cached})
+                } if media else {"photo": cached})
+            try:
+                result = await self.request(make_request, bot, outgoing,
+                                            photo="cached" if cached else "upload")
+            except TelegramBadRequest as exc:
+                # Only a definitive invalid file rejection is safe to retry.
+                # Never retry network timeouts or ambiguous delivery failures.
+                if not cached or not any(reason in exc.message.lower() for reason in (
+                    "wrong file identifier", "wrong remote file identifier",
+                    "file_reference_expired", "file reference expired",
+                )):
+                    raise
+                if self.files.get(key) == cached:
+                    self.files.pop(key, None)
+                result = await self.request(make_request, bot, method, photo="upload")
+            if isinstance(result, Message) and result.photo:
+                self.files[key] = result.photo[-1].file_id
+                self.files.move_to_end(key)
+                while len(self.files) > 256:
+                    self.files.popitem(last=False)
+            return result
+
+        if key in self.files:
+            return await deliver()
+        # Concurrent first visits share one upload, then reuse the returned ID.
+        lock = self.locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            return await deliver()
+
+    @staticmethod
+    async def request(make_request, bot, method, photo=None):
+        start = time.perf_counter()
+        try:
+            return await make_request(bot, method)
+        finally:
+            elapsed = round((time.perf_counter() - start) * 1000)
+            if photo or (elapsed >= 2000 and method.__api_method__ != "getUpdates"):
+                log.info("Telegram API method=%s duration_ms=%s photo=%s",
+                         method.__api_method__, elapsed, photo or "none")

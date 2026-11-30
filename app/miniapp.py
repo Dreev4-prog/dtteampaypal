@@ -274,9 +274,12 @@ class MiniApp:
         task = asyncio.create_task(self.run_action(session, body))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
+        # Return fast navigation in this response instead of forcing an extra
+        # 500 ms polling delay. Waiting never cancels a committed/background task.
+        await asyncio.wait({task}, timeout=0.2)
         # Handlers may notify many users or wait for AUTO. The operation continues
         # if the WebView closes; clients poll its result instead of resubmitting.
-        return web.json_response({**session.response, "busy": True}, status=202)
+        return web.json_response({**session.response, "busy": session.busy}, status=202)
 
     @staticmethod
     def validate_action(session, body):

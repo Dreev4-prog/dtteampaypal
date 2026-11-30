@@ -87,6 +87,10 @@ class LanguageTransport(BaseRequestMiddleware):
     async def __call__(self, make_request, bot, method):
         if raw_delivery.get() or method.__api_method__ not in {"sendMessage", "sendPhoto", "sendDocument", "sendVideo", "sendAnimation", "editMessageText", "editMessageCaption", "editMessageMedia", "editMessageReplyMarkup", "answerCallbackQuery"}:
             return await make_request(bot, method)
+        # Empty callback acknowledgements have nothing to translate. Do not put
+        # a database round trip in front of stopping Telegram's button spinner.
+        if method.__api_method__ == "answerCallbackQuery" and not method.text:
+            return await make_request(bot, method)
         from app.miniapp_transport import web_context
         ctx = web_context.get()
         uid = getattr(method, "chat_id", None)
