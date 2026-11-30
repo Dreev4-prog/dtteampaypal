@@ -5,7 +5,7 @@ import re
 from typing import Awaitable, Callable, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Float, Integer, Numeric, String, UniqueConstraint, CheckConstraint, Index, select, text, func, or_, and_, case, literal, null, union_all
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Float, Integer, Numeric, String, UniqueConstraint, CheckConstraint, Index, select, text, func, or_, and_, case, literal, null, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -1006,6 +1006,16 @@ async def claim_matured_paypal_stock() -> set[str]:
             for tag in tags:
                 tag.stock_announced_at = now
             return {tag.gender for tag in tags if tag.gender in {"male", "female"}}
+
+
+async def release_warming_paypals() -> int:
+    """End the wait for all stock still on hold using the normal maturity checks."""
+    async with SessionLocal() as session, session.begin():
+        now = paypal_stock_now()
+        result = await session.execute(
+            update(PaypalTag).where(_paypal_warming_condition(now)).values(available_from=now)
+        )
+        return result.rowcount
 
 
 async def get_warming_paypal_page(offset: int = 0, limit: int = 15) -> dict:

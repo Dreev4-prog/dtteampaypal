@@ -37,6 +37,7 @@ from app.db import (
     add_paypal_tags,
     paypal_is_warming,
     get_warming_paypal_page,
+    release_warming_paypals,
     count_available_tags,
     get_requestable_paypal_gender_counts,
     subscribe_paypal_stock_waitlist,
@@ -5791,6 +5792,11 @@ async def _show_warming_paypals(callback: CallbackQuery, offset: int = 0) -> Non
         navigation.append(InlineKeyboardButton(text="Далее ➡️", callback_data=f"paypal_db_list:warming:{data['offset'] + data['page_size']}"))
     if navigation:
         rows.append(navigation)
+    if data["total"]:
+        rows.insert(0, [InlineKeyboardButton(text=f"🟢 Перевести все в свободные ({data['total']})",
+                                             callback_data="paypal_warmup_release_all")])
+    else:
+        rows.append([InlineKeyboardButton(text="🟢 К свободным PayPal", callback_data="paypal_db_list:available:0")])
     rows.append([InlineKeyboardButton(text="🔄 Обновить", callback_data=f"paypal_db_list:warming:{data['offset']}")])
     rows.append([InlineKeyboardButton(text="⬅️ Работа с PayPal", callback_data="paypal_payments_hub")])
     first = data["offset"] + 1 if data["total"] else 0
@@ -5802,6 +5808,16 @@ async def _show_warming_paypals(callback: CallbackQuery, offset: int = 0) -> Non
         "Через 24 часа после добавления PayPal автоматически станет свободным. "
         "До этого он недоступен для выдачи работникам.",
         InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data == "paypal_warmup_release_all")
+async def paypal_warmup_release_all_handler(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    released = await release_warming_paypals()
+    await callback.answer(f"Переведено в свободные: {released}" if released else "На выдержке больше нет PayPal")
+    await _show_warming_paypals(callback)
 
 
 def _gestop_date_label(tag) -> str:

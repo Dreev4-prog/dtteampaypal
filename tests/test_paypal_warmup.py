@@ -84,6 +84,40 @@ class PayPalWarmupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(actual.id, tag.id)
         self.assertEqual(issued.status, 'paypal_issued')
 
+    async def test_release_all_makes_every_page_issuable_and_notifies_once(self):
+        ordinary, _ = await db.add_paypal_tag("@Ordinary")
+        protected, _ = await db.add_paypal_tag("@Protected", delay_hours=24)
+        added, _ = await db.add_paypal_tags([f"@Batch{n}" for n in range(17)], "female", delay_hours=24)
+        self.assertEqual(added, 17)
+        await db.delete_free_paypal_tag(protected.id)
+        request = await db.create_request(1, 100, paypal_gender="female")
+        self.assertIsNone((await db.issue_paypal(request.id))[1])
+
+        screen = RestoreScreen(photo=False)
+        await handlers.paypal_db_list_handler(screen.callback("paypal_db_list:warming:0"))
+        buttons = [button for row in screen.delivered[-1][1].inline_keyboard for button in row]
+        release = next(b for b in buttons if b.callback_data == "paypal_warmup_release_all")
+        self.assertIn("(17)", release.text)
+        unauthorized = self.callback(release.callback_data, uid=1)
+        await handlers.paypal_warmup_release_all_handler(unauthorized)
+        self.assertTrue(unauthorized.answer.await_args.kwargs["show_alert"])
+        self.assertEqual((await db.get_warming_paypal_page())["total"], 17)
+
+        callback = screen.callback(release.callback_data)
+        await handlers.paypal_warmup_release_all_handler(callback)
+        self.assertIn("Всего: <b>0</b>", screen.delivered[-1][0])
+        self.assertTrue(any(b.callback_data == "paypal_db_list:available:0"
+                            for row in screen.delivered[-1][1].inline_keyboard for b in row))
+        self.assertEqual(await db.release_warming_paypals(), 0)
+        self.assertEqual((await db.get_warming_paypal_page())["total"], 0)
+        self.assertEqual((await db.get_paypal_tag(ordinary.id)).available_from, None)
+        deleted = await db.get_paypal_tag(protected.id)
+        self.assertEqual((deleted.status, deleted.available_from), ("deleted", protected.available_from))
+        self.assertEqual(await db.claim_matured_paypal_stock(), {"female"})
+        self.assertEqual(await db.claim_matured_paypal_stock(), set())
+        _, tag = await db.issue_paypal(request.id)
+        self.assertEqual(tag.available_from, self.now)
+
     async def test_immediate_and_legacy_stock_stay_available_and_duplicates_keep_deadlines(self):
         immediate, _ = await db.add_paypal_tag('@Immediate')
         delayed, _ = await db.add_paypal_tag('@Delayed', delay_hours=24)
