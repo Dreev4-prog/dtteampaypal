@@ -23,7 +23,7 @@ class PhotoCacheTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.directory.cleanup)
         self.path = Path(self.directory.name) / "banner.jpg"
         self.path.write_bytes(b"local banner")
-        self.cache = PhotoCacheTransport()
+        self.cache = PhotoCacheTransport(persistent=False)
         self.bot = SimpleNamespace(id=123456)
         self.result = Message(message_id=7, date=datetime.now(timezone.utc),
             chat=Chat(id=42, type="private"), photo=[PhotoSize(
@@ -74,6 +74,49 @@ class PhotoCacheTests(unittest.IsolatedAsyncioTestCase):
             await i18n.LanguageTransport()(self.send, self.bot, method)
         self.send.assert_awaited_once_with(self.bot, method)
 
+    async def test_new_process_reuses_persistent_id_even_when_file_moves(self):
+        saved = {}
+        async def read(key, default=""):
+            return saved.get(key, default)
+        async def write(key, value):
+            saved[key] = value
+        with patch.object(db, "get_app_setting", side_effect=read), \
+             patch.object(db, "set_app_setting", side_effect=write):
+            await PhotoCacheTransport()(self.send, self.bot, self.method())
+            self.path = self.path.rename(self.path.parent / "new-deploy-banner.jpg")
+            await PhotoCacheTransport()(self.send, self.bot, self.method())
+        self.assertIsInstance(self.send.await_args_list[0].args[1].photo, FSInputFile)
+        self.assertEqual(self.send.await_args_list[1].args[1].photo, "telegram-photo")
+        self.assertEqual(len(saved), 1)
+        self.assertLessEqual(len(next(iter(saved))), 64)
+        self.assertNotEqual(PhotoCacheTransport.storage_key(1, self.path),
+                            PhotoCacheTransport.storage_key(2, self.path))
+        old_key = PhotoCacheTransport.storage_key(1, self.path)
+        self.path.write_bytes(b"new image")
+        self.assertNotEqual(old_key, PhotoCacheTransport.storage_key(1, self.path))
+
+    async def test_rejected_persistent_id_is_replaced_for_the_next_process(self):
+        saved = {}
+        key = PhotoCacheTransport.storage_key(self.bot.id, self.path)
+        saved[key] = "expired-photo"
+        self.send.side_effect = [TelegramBadRequest(method=self.method(),
+            message="wrong remote file identifier specified"), self.result, self.result]
+        with patch.object(db, "get_app_setting", new=AsyncMock(side_effect=lambda k, default="": saved.get(k, default))), \
+             patch.object(db, "set_app_setting", new=AsyncMock(side_effect=lambda k, v: saved.update({k: v}))):
+            await PhotoCacheTransport()(self.send, self.bot, self.method())
+            await PhotoCacheTransport()(self.send, self.bot, self.method())
+        self.assertEqual(saved[key], "telegram-photo")
+        self.assertEqual(self.send.await_args_list[0].args[1].photo, "expired-photo")
+        self.assertIsInstance(self.send.await_args_list[1].args[1].photo, FSInputFile)
+        self.assertEqual(self.send.await_args_list[2].args[1].photo, "telegram-photo")
+
+    async def test_cache_database_failure_does_not_duplicate_a_delivered_screen(self):
+        with patch.object(db, "get_app_setting", new=AsyncMock(side_effect=RuntimeError("offline"))), \
+             patch.object(db, "set_app_setting", new=AsyncMock(side_effect=RuntimeError("offline"))):
+            result = await PhotoCacheTransport()(self.send, self.bot, self.method())
+        self.assertIs(result, self.result)
+        self.send.assert_awaited_once()
+
     async def test_broadcast_acknowledges_before_delivery_not_after_long_job(self):
         order = []
         callback = SimpleNamespace(from_user=SimpleNamespace(id=999),
@@ -95,6 +138,16 @@ class NavigationTests(unittest.IsolatedAsyncioTestCase):
     asyncTearDown = ui.MiniAppTests.asyncTearDown
     login = ui.MiniAppTests.login
     headers = ui.MiniAppTests.headers
+
+    async def test_uploaded_banner_survives_transport_restart_in_database(self):
+        path = handlers.BANNERS["home"]
+        method = SendPhoto(chat_id=1, photo=FSInputFile(path), caption="test")
+        first = await PhotoCacheTransport()(self.fake.make_request, self.bot, method)
+        cache_key = PhotoCacheTransport.storage_key(self.bot.id, path)
+        self.assertEqual(await db.get_app_setting(cache_key), first.photo[-1].file_id)
+        self.fake.calls.clear()
+        await PhotoCacheTransport()(self.fake.make_request, self.bot, method)
+        self.assertEqual(self.fake.calls[0].photo, first.photo[-1].file_id)
 
     async def test_entrance_configuration_is_one_query_and_changes_take_effect_immediately(self):
         await db.set_app_setting("dt_subscription_required", "1")

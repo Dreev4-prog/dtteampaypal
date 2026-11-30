@@ -132,7 +132,8 @@ async def runtime():
     fake.middleware(LanguageTransport())
     fake.middleware(WebTransport())
     from app.telegram_media import PhotoCacheTransport
-    fake.middleware(PhotoCacheTransport())
+    # Fake Telegram IDs must not enter the real persistent media cache path.
+    fake.middleware(PhotoCacheTransport(persistent=False))
     bot = Bot(TEST_TOKEN, session=fake, default=DefaultBotProperties(parse_mode="HTML"))
     bot._me = User(id=bot.id, is_bot=True, first_name="DT TEST", username="DT_TEST_BOT")
     app = create_app(bot, dp)

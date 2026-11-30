@@ -1,5 +1,7 @@
 """Reuse Telegram's uploaded photos and measure API latency without user data."""
 import asyncio
+import base64
+import hashlib
 import logging
 import time
 from collections import OrderedDict
@@ -14,9 +16,30 @@ log = logging.getLogger(__name__)
 
 
 class PhotoCacheTransport(BaseRequestMiddleware):
-    def __init__(self):
+    def __init__(self, *, persistent=True):
         self.files = OrderedDict()
         self.locks = WeakValueDictionary()
+        self.persistent = persistent
+
+    @staticmethod
+    def storage_key(bot_id, path):
+        # A deploy changes paths/timestamps, but must not invalidate an identical
+        # banner. Include the bot: Telegram file IDs cannot cross bot accounts.
+        digest = hashlib.sha256(str(bot_id).encode() + b"\0" + path.read_bytes()).digest()
+        return "tgphoto:" + base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+    async def stored(self, key, value=None):
+        from app import db
+        try:
+            async with asyncio.timeout(1):
+                if value is None:
+                    return await db.get_app_setting(key, "")
+                await db.set_app_setting(key, value)
+        except Exception as exc:
+            # Caching is optional. A failed cache write must never turn a
+            # successfully delivered screen into a failed/duplicated action.
+            log.warning("Telegram photo cache unavailable (%s)", type(exc).__name__)
+        return ""
 
     async def __call__(self, make_request, bot, method):
         from app.miniapp_transport import web_context
@@ -32,6 +55,7 @@ class PhotoCacheTransport(BaseRequestMiddleware):
         path = Path(source.path).resolve()
         stat = path.stat()
         key = (bot.id, str(path), stat.st_mtime_ns, stat.st_size)
+        storage_key = None
 
         async def deliver():
             cached = self.files.get(key)
@@ -55,10 +79,14 @@ class PhotoCacheTransport(BaseRequestMiddleware):
                     self.files.pop(key, None)
                 result = await self.request(make_request, bot, method, photo="upload")
             if isinstance(result, Message) and result.photo:
-                self.files[key] = result.photo[-1].file_id
+                file_id = result.photo[-1].file_id
+                self.files[key] = file_id
                 self.files.move_to_end(key)
                 while len(self.files) > 256:
                     self.files.popitem(last=False)
+                if self.persistent and file_id != cached:
+                    persistent_key = storage_key or self.storage_key(bot.id, path)
+                    await self.stored(persistent_key, file_id)
             return result
 
         if key in self.files:
@@ -66,6 +94,12 @@ class PhotoCacheTransport(BaseRequestMiddleware):
         # Concurrent first visits share one upload, then reuse the returned ID.
         lock = self.locks.setdefault(key, asyncio.Lock())
         async with lock:
+            if self.persistent and key not in self.files:
+                storage_key = self.storage_key(bot.id, path)
+                saved = await self.stored(storage_key)
+                if saved:
+                    self.files[key] = saved
+                    log.info("Telegram photo cache restored")
             return await deliver()
 
     @staticmethod
