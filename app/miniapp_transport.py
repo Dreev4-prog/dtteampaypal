@@ -92,6 +92,8 @@ class WebTransport(BaseRequestMiddleware):
                 record["document"] = self.media(ctx, document, "document")
             if name == "editMessageText":
                 record["photo"] = None
+            from app.i18n import literal_content
+            record["literal"] = list(literal_content.get())
             record["banner"] = ctx.banner
             ctx.messages[mid] = record
             ctx.emitted[mid] = record
@@ -138,7 +140,7 @@ def public_records(ctx):
                 # The launcher points back to this same app; don't recurse.
             if buttons:
                 rows.append(buttons)
-        result.append({key: record.get(key) for key in ("id", "html", "photo", "document", "banner")} | {"rows": rows})
+        result.append({key: record.get(key) for key in ("id", "html", "photo", "document", "banner", "literal")} | {"rows": rows})
     return result
 
 

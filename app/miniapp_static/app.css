@@ -40,3 +40,5 @@
 #navigation:has([data-nav="rope"]){padding-inline:min(1.25vw,8px)}
 #navigation:has([data-nav="rope"]) button{min-height:58px;justify-content:center;padding-block:6px;white-space:nowrap;font-size:10px}
 @media(max-width:360px){#navigation:has(>button:nth-child(7)){padding-inline:0}}
+
+.brand #language-toggle{width:36px;height:40px;flex-shrink:0;font:600 11px Arial,sans-serif;letter-spacing:.04em;color:#ddc38f}.brand:has(#notifications[hidden]) #language-toggle{margin-left:auto}.brand:has(#notifications[hidden]) #refresh{margin-left:0}

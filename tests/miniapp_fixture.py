@@ -124,6 +124,12 @@ async def runtime():
             router.observers[event].handlers.extend(observer.handlers)
         dp.include_router(router)
     fake = FakeTelegram()
+    from app.i18n import LanguageContext, LanguageTransport
+    from app.onboarding import OnboardingMiddleware, _checks
+    _checks.clear()
+    dp.update.outer_middleware(LanguageContext())
+    dp.update.outer_middleware(OnboardingMiddleware())
+    fake.middleware(LanguageTransport())
     fake.middleware(WebTransport())
     bot = Bot(TEST_TOKEN, session=fake, default=DefaultBotProperties(parse_mode="HTML"))
     bot._me = User(id=bot.id, is_bot=True, first_name="DT TEST", username="DT_TEST_BOT")

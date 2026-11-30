@@ -7,7 +7,7 @@
   let ropeView=null;
   function unmount(){ropeView?.destroy();ropeView=null;}
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const date=v=>new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const date=v=>new Date(v).toLocaleString(window.DTI18n.locale,{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   const $=id=>root.querySelector('#dtw-'+id);
   const testing=()=>ctx?.game==='wheel_test';
   const key=()=>`dt-wheel-${testing()?'test-':''}pending-${ctx.userId}`;

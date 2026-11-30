@@ -28,6 +28,8 @@ from aiogram.types import (
 
 from app import dt_payments_channel
 from app.config import settings
+from app.keyboards import language_menu, with_language
+from app.db import set_user_language
 from app.rules import MIN_PAYPAL_AMOUNT, MAX_PAYPAL_AMOUNT, valid_paypal_request_amount
 from app.identity import user_id_query
 from app.ui import HOME_SUMMARY_TEMPLATE, remove_old_placeholder
@@ -394,12 +396,19 @@ async def show_home(target: Message | CallbackQuery) -> None:
             target.from_user.full_name,
         )
 
+    from app.onboarding import gate, show_gate
+    screen = await gate(target.bot, user)
+    if screen:
+        await show_gate(target, screen)
+        return
+
     if user.status == "blocked":
         await render_screen(
             target,
             "home",
             "🚫 <b>Доступ заблокирован</b>\n\n"
             "Вы не можете пользоваться сервисом.",
+            with_language(),
         )
         return
 
@@ -409,6 +418,7 @@ async def show_home(target: Message | CallbackQuery) -> None:
             "home",
             "❌ <b>Заявка отклонена</b>\n\n"
             "Доступ к сервису не предоставлен. По вопросам обратитесь в поддержку.",
+            with_language(),
         )
         return
 
@@ -426,7 +436,7 @@ async def show_home(target: Message | CallbackQuery) -> None:
                 "Ожидайте решения администратора. После одобрения вам откроется главное меню."
             )
             markup = None
-        await render_screen(target, "home", caption, markup)
+        await render_screen(target, "home", caption, with_language(markup))
         return
 
     work_enabled = await is_work_enabled()
@@ -457,6 +467,53 @@ async def has_access(callback: CallbackQuery) -> bool:
         show_alert=True,
     )
     return False
+
+
+@router.callback_query(F.data == "subscription_check")
+async def subscription_check_handler(callback: CallbackQuery, state: FSMContext) -> None:
+    from app.onboarding import gate, show_gate
+    user = await get_user(callback.from_user.id)
+    await state.clear()
+    screen = await gate(callback.bot, user, force=True)
+    await callback.answer()
+    if screen:
+        await show_gate(callback, screen)
+    else:
+        await show_home(callback)
+
+
+@router.message(Command("language", "lang"))
+async def language_command(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    user = await get_or_create_user(message.from_user.id, message.from_user.username, message.from_user.full_name)
+    await message.answer("🌐 <b>Язык / Language</b>\n\nВыберите язык / Choose your language", reply_markup=language_menu(user.language_code))
+
+
+@router.callback_query(F.data == "language")
+async def language_handler(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    user = await get_or_create_user(callback.from_user.id, callback.from_user.username, callback.from_user.full_name)
+    await render_screen(callback, "profile", "🌐 <b>Язык / Language</b>\n\nВыберите язык / Choose your language", language_menu(user.language_code))
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("language_set:"))
+async def language_set_handler(callback: CallbackQuery, state: FSMContext) -> None:
+    language = callback.data.split(":", 1)[1]
+    if language not in {"ru", "en"}:
+        await callback.answer("Недоступный язык", show_alert=True)
+        return
+    await get_or_create_user(callback.from_user.id, callback.from_user.username, callback.from_user.full_name)
+    await set_user_language(callback.from_user.id, language)
+    await state.clear()
+    await callback.answer("✅ Язык сохранён" if language == "ru" else "✅ Language saved")
+    await show_home(callback)
+    # Telegram command menus follow the explicit preference as well.
+    from app.bot_commands import set_user_commands
+    try:
+        await set_user_commands(callback.bot, callback.from_user.id, language)
+    except TelegramAPIError:
+        pass  # A menu API failure must not undo the saved language.
 
 
 @router.message(CommandStart())
@@ -586,14 +643,13 @@ async def membership_approve(callback: CallbackQuery) -> None:
     if user is None:
         await callback.answer("Пользователь не найден", show_alert=True)
         return
+    from app.onboarding import gate
+    entrance = await gate(callback.bot, user)
+    caption = "🎉 <b>Ваша заявка одобрена!</b>\n\n" + (
+        entrance["text"] if entrance else "Добро пожаловать в DT Team. Теперь вам доступны все функции сервиса.")
     await callback.bot.send_photo(
-        user_id,
-        photo=FSInputFile(BANNERS["home"]),
-        caption=(
-            "🎉 <b>Ваша заявка одобрена!</b>\n\n"
-            "Добро пожаловать в DT Team. Теперь вам доступны все функции сервиса."
-        ),
-        reply_markup=main_menu(),
+        user_id, photo=FSInputFile(BANNERS["home"]), caption=caption,
+        reply_markup=entrance["markup"] if entrance else main_menu(),
     )
     await callback.message.edit_text(callback.message.html_text + "\n\n✅ <b>Одобрено</b>")
     await callback.answer("Пользователь одобрен")
@@ -1865,7 +1921,7 @@ async def profile(callback: CallbackQuery) -> None:
         f"👤 Username: {username}\n"
         f"📋 Всего заявок: <b>{len(requests)}</b>\n"
         f"✅ Успешных оплат: <b>{paid}</b>",
-        back_home(),
+        with_language(back_home()),
     )
     await callback.answer()
 
@@ -2994,6 +3050,12 @@ async def member_set_status_handler(callback: CallbackQuery) -> None:
         "blocked": ("🚫 Ваш доступ к сервису заблокирован.", None),
     }
     text, markup = notifications[status]
+    if status == "approved":
+        from app.onboarding import gate
+        entrance = await gate(callback.bot, user)
+        if entrance:
+            text += "\n\n" + entrance["text"]
+            markup = entrance["markup"]
     try:
         await callback.bot.send_message(user_id, text, reply_markup=markup)
     except Exception:
@@ -7185,8 +7247,10 @@ async def broadcast_send(callback: CallbackQuery, state: FSMContext) -> None:
     data=await state.get_data(); ids=await list_approved_user_ids(); sent=failed=0
     for uid in ids:
         try:
-            if data.get('broadcast_photo'): await callback.bot.send_photo(uid, data['broadcast_photo'], caption=data.get('broadcast_text',''))
-            else: await callback.bot.send_message(uid, data.get('broadcast_text',''))
+            from app.i18n import original_message
+            with original_message():
+                if data.get('broadcast_photo'): await callback.bot.send_photo(uid, data['broadcast_photo'], caption=data.get('broadcast_text',''))
+                else: await callback.bot.send_message(uid, data.get('broadcast_text',''))
             sent+=1
         except Exception: failed+=1
     await state.clear()
@@ -7865,12 +7929,17 @@ async def manual_payout_check_handler(message: Message, state: FSMContext) -> No
         await state.clear()
         await message.answer("Откройте выплату заново, чтобы проверить актуальные начисления.")
         return
+    async def deliver_receipt():
+        from app.i18n import original_message
+        with original_message():
+            return await message.send_copy(chat_id=user_id)
+
     try:
         payout = await complete_manual_payout(
             user_id, message.from_user.id, message.message_id,
             expected_entries=state_data["payout_entries"],
             expected_provider=state_data["payout_provider"],
-            deliver_check=lambda: message.send_copy(chat_id=user_id),
+            deliver_check=deliver_receipt,
         )
     except Exception:
         await state.clear()

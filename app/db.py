@@ -53,6 +53,8 @@ class User(Base):
     payout_method: Mapped[str] = mapped_column(String(20), default="cryptobot", index=True)
     dt_payments_tag: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     dt_payments_tag_changed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    language_selected_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    language_code: Mapped[str] = mapped_column(String(2), default="ru", server_default="ru")
     paypal_work_limit: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
 
@@ -423,6 +425,8 @@ async def init_db() -> None:
         from app.rope import grant_admin_trials
         await grant_admin_trials(conn, settings.admin_ids)
         await _migrate_paypal_warmup(conn)
+        await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS language_code VARCHAR(2) NOT NULL DEFAULT 'ru'"))
+        await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS language_selected_version INTEGER NOT NULL DEFAULT 0"))
 
         # create_all не добавляет новые столбцы в уже существующие таблицы.
         # Поэтому обновляем таблицу users безопасными ALTER TABLE.
@@ -887,6 +891,20 @@ async def get_or_create_user(user_id: int, username: str | None, full_name: str 
 async def get_user(user_id: int) -> User | None:
     async with SessionLocal() as session:
         return await session.get(User, user_id)
+
+
+async def set_user_language(user_id: int, language: str) -> bool:
+    if language not in {"ru", "en"}:
+        return False
+    async with SessionLocal() as session, session.begin():
+        user = await session.get(User, user_id, with_for_update=True)
+        if user is None:
+            return False
+        user.language_code = language
+        if user.status == "approved":
+            from app.onboarding import VERSION
+            user.language_selected_version = VERSION
+        return True
 
 
 async def sync_user_profile(

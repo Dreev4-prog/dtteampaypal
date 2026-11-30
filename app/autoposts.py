@@ -216,18 +216,20 @@ def post_markup():
 async def send_post(bot, chat_id, post):
     caption = escape(post.body)
     kwargs = dict(reply_markup=post_markup(), parse_mode="HTML")
-    if post.photo:
-        if post.photo.startswith("asset:"):
-            path = BUILTIN_PHOTOS[post.photo]
-            if not path.is_file():
-                raise FileNotFoundError(path.name)
-            photo = FSInputFile(path)
+    from app.i18n import original_message, localize_markup, user_language
+    kwargs["reply_markup"] = localize_markup(kwargs["reply_markup"], await user_language(chat_id))
+    with original_message():
+        if post.photo:
+            if post.photo.startswith("asset:"):
+                path = BUILTIN_PHOTOS[post.photo]
+                if not path.is_file():
+                    raise FileNotFoundError(path.name)
+                photo = FSInputFile(path)
+            else:
+                photo = post.photo
+            return await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption, **kwargs)
         else:
-            photo = post.photo
-        return await bot.send_photo(chat_id=chat_id, photo=photo, caption=caption, **kwargs)
-    else:
-        return await bot.send_message(chat_id=chat_id, text=caption, **kwargs)
-
+            return await bot.send_message(chat_id=chat_id, text=caption, **kwargs)
 
 def remember_photo(post, result):
     # Upload each bundled banner only once per run, then reuse Telegram's file id.

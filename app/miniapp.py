@@ -25,7 +25,7 @@ from app.miniapp_transport import WebTransport, public_records, web_context, med
 STATIC = Path(__file__).resolve().parent / "miniapp_static"
 TTL = 8 * 3600
 MAX_PHOTO = 8 * 1024 * 1024
-NAVIGATION = {"home", "paypal_request", "request_back", "my_paypals", "wallet", "profile", "support", "dt_payments", "admin_home", "wheel", "rope", "wheel_test", "rope_test"}
+NAVIGATION = {"home", "paypal_request", "request_back", "my_paypals", "wallet", "profile", "support", "dt_payments", "admin_home", "wheel", "rope", "wheel_test", "rope_test", "language"}
 
 
 @dataclass
@@ -46,6 +46,7 @@ class WebSession:
     banner: str = "home"
     route: str = "home"
     section: str = "home"
+    gate_step: str | None = None
     busy: bool = False
     closed: bool = False
     hits: list = field(default_factory=list)
@@ -128,6 +129,11 @@ class MiniApp:
             return web.json_response({"version": session.version, "busy": session.busy,
                 "user": {"id": user.id, "name": session.user.full_name, "admin": False, "status": user.status},
                 "messages": [], "form": None, "route": "home", "notices": ["Доступ к сервису закрыт. Обратитесь в поддержку."]})
+        from app.onboarding import gate
+        screen = await gate(self.bot, user)
+        if not session.busy and session.route != "language" and ((screen and session.gate_step != screen["step"]) or (not screen and session.gate_step)):
+            async with self.lock(session.user.id):
+                await self.execute(session, {"nav": "home"})
         return web.json_response({**session.response, "busy": session.busy})
 
     async def get_updates(self, request):
@@ -247,7 +253,7 @@ class MiniApp:
         if body.get("nav") in ("admin_home", "wheel_test", "rope_test") and not admin:
             raise web.HTTPForbidden(text="Нет доступа к управлению.")
         if not admin and (not user or user.status != "approved"):
-            if body.get("nav") not in {"home", "support"} and callback != "membership_apply":
+            if body.get("nav") not in {"home", "support", "language"} and callback not in {"membership_apply", "language", "language_set:ru", "language_set:en", "subscription_check"}:
                 raise web.HTTPForbidden(text="Дождитесь одобрения доступа.")
         nonce = body.get("request_id", "")
         if not isinstance(nonce, str) or not 16 <= len(nonce) <= 80:
@@ -313,17 +319,27 @@ class MiniApp:
         nav = body.get("nav")
         if nav in {"admin_home", "wheel_test", "rope_test"} and not admin:
             raise web.HTTPForbidden(text="Нет доступа.")
-        if not approved and not admin and nav not in {"home", "support"}:
+        if not approved and not admin and nav not in {"home", "support", "language"}:
             # Membership apply is the sole non-navigation callback permitted.
             callback = session.actions.get(body.get("action"), (None, ""))[1]
-            if callback != "membership_apply":
+            if callback not in {"membership_apply", "language", "language_set:ru", "language_set:en", "subscription_check"}:
                 raise web.HTTPForbidden(text="Дождитесь одобрения доступа.")
         session.emitted = {}
         session.notices = []
+        session.gate_step = None
         token = web_context.set(session)
         try:
             state = self.fsm(session)
-            if nav == "request_back":
+            from app.onboarding import gate, show_gate
+            screen = await gate(self.bot, user)
+            callback = session.actions.get(body.get("action"), (None, ""))[1]
+            allowed_gate = nav == "language" or callback in {"language", "language_set:ru", "language_set:en", "subscription_check"}
+            if screen and (nav == "language" or callback == "language"):
+                session.gate_step = screen["step"]
+            if screen and not allowed_gate:
+                await state.clear()
+                await show_gate(self.incoming(session), screen)
+            elif nav == "request_back":
                 from app.handlers import PaypalRequestForm
                 previous = await state.get_state()
                 if previous not in {"PaypalRequestForm:gender", "PaypalRequestForm:screenshot"}:
@@ -362,7 +378,9 @@ class MiniApp:
                 mid, callback = session.actions[body["action"]]
                 record = session.messages[mid]
                 message = WebTransport.message(self.bot, session, record)
-                session.route = callback
+                session.route = "home" if callback.startswith("language_set:") or callback == "subscription_check" else callback
+                if callback.startswith("language_set:") or callback == "subscription_check":
+                    session.section = "home"
                 if callback in NAVIGATION:
                     session.section = "my_paypals" if callback == "paypal_request" else callback
                 elif callback.startswith("my_paypals"):
@@ -382,19 +400,20 @@ class MiniApp:
             # Keep old screen if the only result is a callback alert or receipt.
             session.version += 1
             user, admin = await self.identity(session)
-            summary = await db.get_user_home_summary(session.user.id) if user and user.status == "approved" else None
+            summary = await db.get_user_home_summary(session.user.id) if user and user.status == "approved" and not session.gate_step else None
             form_state = await state.get_state()
             state_data = await state.get_data()
             session.response = {
+                "onboarding": session.gate_step,
                 "version": session.version, "route": session.route, "section": session.section, "busy": False,
                 "user": {"id": session.user.id, "name": session.user.full_name, "admin": admin,
-                         "status": user.status if user else "pending"},
+                         "status": user.status if user else "pending", "language": user.language_code if user else "ru"},
                 "summary": {k: float(v) for k, v in summary.items()} if summary else None,
                 "work": await db.is_work_enabled(),
                 "messages": public_records(session), "notices": session.notices,
                 "form": form_description(form_state, state_data),
                 "journey": journey_description(form_state, state_data),
-                "wheel": await wheel.summary(session.user.id) if approved or admin else {"enabled": False},
+                "wheel": await wheel.summary(session.user.id) if (approved or admin) and not session.gate_step else {"enabled": False},
             }
             if session.route in {"wheel", "rope"} and (approved or admin):
                 session.response["wheel"] = await wheel.state(session.user.id)
@@ -445,6 +464,8 @@ class MiniApp:
         # Upload directly to Telegram for a durable, real file/message reference.
         # Bypass capture only for this explicit upload, never for screen responses.
         token = web_context.set(None)
+        from app.i18n import raw_delivery
+        raw_token = raw_delivery.set(True)
         try:
             if photo:
                 if not isinstance(photo, str) or len(photo) > MAX_PHOTO * 4 // 3 + 8:
@@ -463,6 +484,7 @@ class MiniApp:
                     raise web.HTTPBadRequest(text="Пришлите чек.")
                 message = await self.bot.send_message(session.user.id, text_value, parse_mode=None)
         finally:
+            raw_delivery.reset(raw_token)
             web_context.reset(token)
         if message is not None:
             # Handlers receive the authenticated person as author, while retaining
@@ -559,6 +581,13 @@ async def security_headers(request, handler):
                 raise web.HTTPForbidden(text="Недопустимый источник запроса.")
             if request.method == "POST" and request.content_type != "application/json":
                 raise web.HTTPBadRequest(text="Ожидается JSON.")
+        if request.path.startswith("/api/") and request.path not in {"/api/session", "/api/state", "/api/action"}:
+            service = request.app["miniapp"]
+            current_session = service.session(request)
+            from app.onboarding import gate
+            account, _ = await service.identity(current_session)
+            if await gate(service.bot, account):
+                raise web.HTTPForbidden(text="Выберите язык и подтвердите подписку на главном экране.")
         response = await handler(request)
     except web.HTTPException as exc:
         response = web.json_response({"error": exc.text}, status=exc.status)
@@ -567,6 +596,28 @@ async def security_headers(request, handler):
     except Exception as exc:
         logging.error("Mini App HTTP failure (%s)", type(exc).__name__)
         response = web.json_response({"error": "Сервис временно недоступен. Попробуйте позже."}, status=503)
+    if request.path.startswith("/api/") and response.content_type == "application/json":
+        import json
+        from app.i18n import localize_payload, user_language
+        # Authentication decides the user; never accept a locale/ID from an action body.
+        service = request.app.get("miniapp")
+        token = request.headers.get("Authorization", "").removeprefix("MiniApp ")
+        session = service.sessions.get(token) if service else None
+        payload = json.loads(response.body)
+        if not session and request.path == "/api/session" and isinstance(payload, dict):
+            session = service.sessions.get(payload.get("token"))
+        language = "ru"
+        if session and not session.closed:
+            try:
+                language = await user_language(session.user.id)
+            except Exception:
+                language = session.response.get("user", {}).get("language", "ru")
+        if isinstance(payload, dict):
+            payload["language"] = language
+            if isinstance(payload.get("user"), dict):
+                payload["user"]["language"] = language
+        payload = localize_payload(payload, language)
+        response = web.json_response(payload, status=response.status)
     response.headers.update({"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
         "Cache-Control": "no-store" if request.path.startswith("/api/") else "no-cache",
         "Content-Security-Policy": "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org"})

@@ -1,7 +1,7 @@
 window.mountDTGameStats = function(panel, request){
   panel.className='games-report';
   let page=0, uid=null, memberPage=0, name='', sequence=0;
-  const when=at=>new Date(at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
+  const when=at=>new Date(at).toLocaleString(window.DTI18n.locale,{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
   function element(parent,tag,value){
     const e=document.createElement(tag);e.textContent=value;parent.append(e);return e;
   }

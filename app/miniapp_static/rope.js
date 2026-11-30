@@ -2,7 +2,7 @@ window.mountDTRope = function (container, api) {
   const trial=Boolean(api.trial);
   const endpoint=trial?'/api/rope/test':'/api/rope';
   const markup = `<div id="dt-alf-rope"><article class="arcade"><header class="mast">
-    <img class="portrait" src="/static/art/home.webp" alt=""><div class="signature"><b>${trial?'ТЕСТОВЫЙ ЗАБЕГ':'DT TEAM'}</b><span></span>${trial?'<strong data-ui="quota" aria-live="polite"></strong>':'ARCADE'}</div><h2>Трос <em>Альфа</em></h2></header>
+    <img class="portrait" src="/static/art/home.webp" alt=""><div class="signature"><b>${trial?'ТЕСТОВЫЙ ЗАБЕГ':'DT TEAM'}</b><span></span>${trial?'<strong data-ui="quota" aria-live="polite"></strong>':'ARCADE'}</div><h2 data-no-i18n>${window.DTI18n.language==='en'?"Alf’s <em>Rope</em>":"Трос <em>Альфа</em>"}</h2></header>
     <div class="mission"><span data-ui="place"></span><strong data-ui="prize"></strong></div>
     <canvas width="840" height="484" aria-label="Альф на тросе. Цель — золотая полоса на крыше справа."></canvas>
     <div class="game-body"><div class="coupons" data-ui="marks"></div>

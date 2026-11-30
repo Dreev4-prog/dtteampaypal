@@ -10,7 +10,7 @@ from aiogram.exceptions import (
     TelegramRetryAfter,
     TelegramServerError,
 )
-from aiogram.types import BotCommand, BotCommandScopeChat
+from aiogram.types import BotCommandScopeChat
 
 from app.config import settings
 from app.db import init_db
@@ -22,6 +22,9 @@ from app.stock_warmup import stock_warmup_loop
 from app.dt_payments_channel import channel_post_loop
 from app.miniapp import start_web_server
 from app.miniapp_transport import SurfaceStorage, WebTransport
+from app.i18n import LanguageContext, LanguageTransport
+from app.bot_commands import commands_for
+from app.onboarding import OnboardingMiddleware
 
 
 async def retry_telegram_startup(operation, label: str):
@@ -55,26 +58,15 @@ class StartupRetryBot(Bot):
 
 
 async def configure_bot_commands(bot: Bot) -> None:
-    # Постоянная кнопка «Меню» рядом с полем ввода Telegram.
-    user_commands = [
-        BotCommand(command="start", description="Главное меню"),
-        BotCommand(command="menu", description="Открыть меню"),
-        BotCommand(command="paypal", description="Запросить PayPal"),
-        BotCommand(command="support", description="Поддержка"),
-    ]
-    # В личном меню каждого администратора дополнительно показываем /admin.
-    admin_commands = [
-        *user_commands,
-        BotCommand(command="admin", description="Админ-панель"),
-        BotCommand(command="user", description="Найти пользователя по ID или @username"),
-    ]
     scopes = [("default", {})]
     scopes.extend(
         (str(admin_id), {"scope": BotCommandScopeChat(chat_id=admin_id)})
         for admin_id in sorted(settings.admin_ids)
     )
     for label, kwargs in scopes:
-        commands = user_commands if label == "default" else admin_commands
+        from app.i18n import user_language
+        language = "ru" if label == "default" else await user_language(int(label))
+        commands = commands_for(language, admin=label != "default")
         try:
             await retry_telegram_startup(
                 lambda: bot.set_my_commands(commands, request_timeout=20, **kwargs),
@@ -97,8 +89,11 @@ async def main() -> None:
     workers = []
     web_runner = None
     try:
+        bot.session.middleware(LanguageTransport())
         bot.session.middleware(WebTransport())
         dp = Dispatcher(storage=SurfaceStorage())
+        dp.update.outer_middleware(LanguageContext())
+        dp.update.outer_middleware(OnboardingMiddleware())
         dp.include_router(router)
         dp.include_router(user_message_router)
         dp.include_router(auto_post_router)

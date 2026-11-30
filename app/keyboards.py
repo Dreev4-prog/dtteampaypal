@@ -21,6 +21,7 @@ def main_menu() -> InlineKeyboardMarkup:
          InlineKeyboardButton(text="👤 Кабинет", callback_data="profile")],
         [InlineKeyboardButton(text="🛟 Поддержка", callback_data="support")],
     ]
+    rows.insert(3, [language_button()])
     if settings.mini_app_url:
         rows.append([InlineKeyboardButton(text="🚀 Открыть Mini App", web_app=WebAppInfo(url=settings.mini_app_url))])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -213,6 +214,7 @@ def admin_main_menu(
         [InlineKeyboardButton(text="🔍 ОБЩИЙ ПОИСК", callback_data="global_search")],
         [InlineKeyboardButton(text="👤 ПОЛЬЗОВАТЕЛЬ ПО ID / @USERNAME", callback_data="member_tag_search")],
         [InlineKeyboardButton(text="🔄 ОБНОВИТЬ", callback_data="admin_home")],
+        [language_button()],
     ])
 
 
@@ -1686,3 +1688,20 @@ def manual_payout_cancel_menu(user_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="❌ Отмена", callback_data=f"payout_user:{user_id}")]
     ])
+
+
+def language_button():
+    return InlineKeyboardButton(text="🌐 Language / Язык", callback_data="language")
+
+
+def language_menu(current="ru"):
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=("✅ " if current == "ru" else "") + "🇷🇺 Русский", callback_data="language_set:ru"),
+         InlineKeyboardButton(text=("✅ " if current == "en" else "") + "🇬🇧 English", callback_data="language_set:en")],
+        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="home")],
+    ])
+
+
+def with_language(markup=None):
+    rows = list(markup.inline_keyboard) if markup else []
+    return InlineKeyboardMarkup(inline_keyboard=[*rows, [language_button()]])

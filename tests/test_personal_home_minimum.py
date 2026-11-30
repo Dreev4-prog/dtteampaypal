@@ -104,7 +104,7 @@ class PersonalHomeMinimumTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("%", caption)
         self.assertNotIn("900", caption)
         self.assertNotIn("{available}", caption)
-        self.assertEqual([len(row) for row in markup.inline_keyboard], [1, 2, 2, 1])
+        self.assertEqual([len(row) for row in markup.inline_keyboard], [1, 2, 2, 1, 1])
         async with self.sessions() as session:
             entry = await session.scalar(select(db.BalanceEntry).where(db.BalanceEntry.request_id == 4))
             entry.status = "available"

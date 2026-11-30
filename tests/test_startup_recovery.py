@@ -124,7 +124,7 @@ class StartupRecoveryTests(unittest.IsolatedAsyncioTestCase):
         bot = SimpleNamespace(set_my_commands=AsyncMock(side_effect=[
             TelegramBadRequest(method=GetMe(), message="chat not found"), True, True,
         ]))
-        with patch.object(app_main, "settings", SimpleNamespace(admin_ids={22, 11})):
+        with patch.object(app_main, "settings", SimpleNamespace(admin_ids={22, 11})), patch("app.i18n.user_language", new=AsyncMock(return_value="ru")):
             await app_main.configure_bot_commands(bot)
         calls = bot.set_my_commands.await_args_list
         self.assertEqual(len(calls), 3)
@@ -177,7 +177,7 @@ class StartupRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(menu_cancelled.is_set())
 
         bot = SimpleNamespace(session=SimpleNamespace(close=AsyncMock(), middleware=Mock()))
-        dispatcher = SimpleNamespace(include_router=Mock(), start_polling=AsyncMock(side_effect=poll))
+        dispatcher = SimpleNamespace(update=SimpleNamespace(outer_middleware=Mock()), include_router=Mock(), start_polling=AsyncMock(side_effect=poll))
         with ExitStack() as stack:
             stack.enter_context(patch.object(app_main, "init_db", new_callable=AsyncMock))
             stack.enter_context(patch.object(app_main, "seed_auto_posts", new_callable=AsyncMock))
@@ -195,7 +195,7 @@ class StartupRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_session_closes_when_polling_startup_fails(self):
         bot = SimpleNamespace(session=SimpleNamespace(close=AsyncMock(), middleware=Mock()))
-        dispatcher = SimpleNamespace(include_router=Mock(), start_polling=AsyncMock(
+        dispatcher = SimpleNamespace(update=SimpleNamespace(outer_middleware=Mock()), include_router=Mock(), start_polling=AsyncMock(
             side_effect=unavailable(TelegramUnauthorizedError)))
         with ExitStack() as stack:
             for name in ("init_db", "seed_auto_posts", "configure_bot_commands", "auto_post_loop", "stock_warmup_loop"):

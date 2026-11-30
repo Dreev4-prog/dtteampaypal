@@ -8,7 +8,7 @@
   let events=[], knownEvents=null, updateTimer=null, updating=false, readEvents=new Set(), alertTimer=null, noticeTimer=null;
   const eventPanel=document.getElementById('notification-panel'), liveAlert=document.getElementById('live-alert');
   const escape = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const amount = value => Number(value || 0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const amount = value => Number(value || 0).toLocaleString(window.DTI18n.locale,{minimumFractionDigits:2,maximumFractionDigits:2});
   const plain = html => new DOMParser().parseFromString(html || '', 'text/html').body.textContent || '';
   const clean = label => label.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,'').trim() || (/⬅|◀/.test(label)?'Предыдущая':/➡|▶/.test(label)?'Следующая':/🗑/.test(label)?'Удалить':label);
   const art = banner => ({paypal:'paypal',issued:'paypal',database:'paypal',requests:'check',payments:'check',support:'support',profile:'support',broadcast:'support',links:'support'}[banner] || 'home');
@@ -35,7 +35,7 @@
     <path d="M8.1 4.8a8.6 8.6 0 1 0 7.8 0"/><path d="M9.6 2.2h4.8L12 7.3z" fill="currentColor" stroke-width=".8"/>
     <path d="m5.1 8.1 5.6 3.9m2.6 0 5.6-3.9M5 17.7l5.7-4m2.6 0 5.7 4M12 14.5v6.2"/><circle cx="12" cy="12.9" r="1.6"/>
   </svg>`;
-  const symbol = label => /выплат|кошел|баланс/i.test(label)?walletIcon:/поиск|найти/i.test(label)?'⌕':/назад|главно|меню/i.test(label)?'‹':/удал|отмен|отказ/i.test(label)?'×':/время|ждём|24|дат|истор/i.test(label)?'◷':/пользов|кабинет|участ/i.test(label)?profileIcon:/поддерж|сообщ|контент/i.test(label)?'✉':/добав|созда/i.test(label)?'+':'↗';
+  const symbol = label => /выплат|кошел|баланс|payout|wallet|balance/i.test(label)?walletIcon:/поиск|найти|search|find/i.test(label)?'⌕':/назад|главно|меню|back|main menu/i.test(label)?'‹':/удал|отмен|отказ|delete|cancel|reject/i.test(label)?'×':/время|ждём|24|дат|истор|time|wait|date|history/i.test(label)?'◷':/пользов|кабинет|участ|user|profile|member/i.test(label)?profileIcon:/поддерж|сообщ|контент|support|message|content/i.test(label)?'✉':/добав|созда|add|create/i.test(label)?'+':'↗';
 
   async function request(path, body) {
     const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),20000);
@@ -49,7 +49,7 @@
     if(!response.ok){const error=new Error(data.error || 'Сервис временно недоступен');error.status=response.status;throw error;}
     return data;
   }
-  function showNotice(text){clearTimeout(noticeTimer);notice.hidden=!text;notice.textContent=text||'';if(text){tg?.HapticFeedback?.notificationOccurred?.(/ошиб|не удалось|недоступ|отказ|прервал/i.test(text)?'warning':'success');if(/^✅|данные обновлены/i.test(text))noticeTimer=setTimeout(()=>showNotice(''),5000);}}
+  function showNotice(text){clearTimeout(noticeTimer);notice.hidden=!text;notice.textContent=text||'';if(text){tg?.HapticFeedback?.notificationOccurred?.(/ошиб|не удалось|недоступ|отказ|прервал|failed|unavailable|denied|interrupted|could not/i.test(text)?'warning':'success');if(/^✅|данные обновлены/i.test(text))noticeTimer=setTimeout(()=>showNotice(''),5000);}}
   function busy(value){inFlight=value;document.getElementById('progress').hidden=!value;document.querySelectorAll('button,input,textarea').forEach(e=>e.disabled=value);window.DTWheel?.updateControls();}
   function releaseMedia(){objectURLs.forEach(url=>URL.revokeObjectURL(url));objectURLs=[];}
   async function loadMedia(data){
@@ -66,12 +66,12 @@
     }
   }
   function button(b, primary=false){
-    const text=clean(b.label),danger=/удалить|заблокировать|отказать|отклонить/i.test(text),quiet=/^(назад|главное меню|отмен|к списку)/i.test(text),selected=/^✅/.test(b.label)&&/CryptoBot|xRocket/.test(text);
+    const text=clean(b.label),danger=/удалить|заблокировать|отказать|отклонить|delete|block|reject/i.test(text),quiet=/^(назад|главное меню|отмен|к списку|back|main menu|cancel)/i.test(text),selected=/^✅/.test(b.label)&&/CryptoBot|xRocket/.test(text);
     const cls='action'+(primary?' primary':'')+(danger?' danger':'')+(quiet?' quiet':'');
     const inner=`<span class="symbol" aria-hidden="true">${selected?'✓':symbol(text)}</span><span class="label">${escape(text)}${selected?'<small class="selection-label">Выбран</small>':''}</span><span class="arrow" aria-hidden="true">${b.url?'↗':'›'}</span>`;
     return b.url?`<a class="${cls}" href="${escape(b.url)}" target="_blank" rel="noopener noreferrer">${inner}</a>`:`<button class="${cls}" data-action="${escape(b.action)}">${inner}</button>`;
   }
-  function rows(message){return `<div class="rows">${message.rows.map((row,i)=>`<div class="row" style="--columns:${row.length}">${row.map(b=>button(b,i===0&&row.length===1&&/подтвердить|сохранить|выдать|очередь|отправить|продолжить|начать|готово/i.test(b.label))).join('')}</div>`).join('')}</div>`;}
+  function rows(message){return `<div class="rows">${message.rows.map((row,i)=>`<div class="row" style="--columns:${row.length}">${row.map(b=>button(b,i===0&&row.length===1&&/подтвердить|сохранить|выдать|очередь|отправить|продолжить|начать|готово|confirm|save|issue|queue|send|continue|start|done/i.test(b.label))).join('')}</div>`).join('')}</div>`;}
   function formHTML(form){
     if(!form)return '';
     const photo=form.kind==='photo',receipt=form.kind==='receipt';
@@ -85,9 +85,9 @@
   }
   function backTarget(){
     const buttons=(current?.messages||[]).flatMap(m=>m.rows.flat()).filter(b=>b.action);
-    return buttons.find(b=>/^⬅/.test(b.label)&&clean(b.label)!=='Предыдущая'&&!/главное меню/i.test(b.label))
-      ||buttons.find(b=>/^(отмена|отменить заявку|назад)$/i.test(clean(b.label)))
-      ||buttons.find(b=>/главное меню/i.test(b.label));
+    return buttons.find(b=>/^⬅/.test(b.label)&&!['Предыдущая','Previous'].includes(clean(b.label))&&!/главное меню|main menu/i.test(b.label))
+      ||buttons.find(b=>/^(отмена|отменить заявку|назад|cancel|cancel request|back)$/i.test(clean(b.label)))
+      ||buttons.find(b=>/главное меню|main menu/i.test(b.label));
   }
   function goBack(){if(eventPanel.open){eventPanel.close();return;}if(current?.journey?.step>1){act({nav:'request_back'});return;}const target=backTarget();act(target?{action:target.action}:{nav:current?.section==='admin_home'?'admin_home':'home'});}
   function paintPhoto(){
@@ -97,14 +97,14 @@
   }
   function homeHTML(data){
     const summary=data.summary;
-    return `<section class="entry"><img src="/static/art/home.webp" alt="Альф в чёрном костюме на троне"><div class="entry-copy"><span>${data.work?'РАБОТА ОТКРЫТА':'STOP WORK'}</span><h1>Для<br>своих.</h1></div><button class="home-cta" data-nav="paypal_request">Получить PayPal <span>↗</span></button></section><section class="membership"><div class="member-line"><span>Личный кабинет</span><b>${escape(data.user.name)} / DT TEAM</b></div><div class="balance-label">Доступно к выплате</div><div class="balance">${amount(summary.available)}<span>USDT</span><button aria-label="Открыть кошелёк" data-nav="wallet">${walletIcon}</button></div><button class="held" data-nav="wallet"><span>◷ Ждём вывод с PayPal</span><strong>${amount(summary.held)} USDT ↗</strong></button></section><section class="home-list"><h2>Мои PayPal / ${String(summary.working).padStart(2,'0')}</h2><button data-nav="my_paypals">PayPal в работе и вся история <span>Смотреть →</span></button><button data-nav="dt_payments">DT Payments <span>↗</span></button><button data-nav="support">Поддержка <span>↗</span></button>${data.user.admin?'<button data-nav="admin_home">Администрирование <span>↗</span></button>':''}</section>`;
+    return `<section class="entry"><img src="/static/art/home.webp" alt="Альф в чёрном костюме на троне"><div class="entry-copy"><span>${data.work?'РАБОТА ОТКРЫТА':'STOP WORK'}</span><h1>Для<br>своих.</h1></div><button class="home-cta" data-nav="paypal_request">Получить PayPal <span>↗</span></button></section><section class="membership"><div class="member-line"><span>Личный кабинет</span><b data-no-i18n>${escape(data.user.name)} / DT TEAM</b></div><div class="balance-label">Доступно к выплате</div><div class="balance">${amount(summary.available)}<span>USDT</span><button aria-label="Открыть кошелёк" data-nav="wallet">${walletIcon}</button></div><button class="held" data-nav="wallet"><span>◷ Ждём вывод с PayPal</span><strong>${amount(summary.held)} USDT ↗</strong></button></section><section class="home-list"><h2>Мои PayPal / ${String(summary.working).padStart(2,'0')}</h2><button data-nav="my_paypals">PayPal в работе и вся история <span>Смотреть →</span></button><button data-nav="dt_payments">DT Payments <span>↗</span></button><button data-nav="support">Поддержка <span>↗</span></button>${data.user.admin?'<button data-nav="admin_home">Администрирование <span>↗</span></button>':''}</section>`;
   }
   function copyHTML(message,data){
     const html=message.html||'';
-    if(data.payouts)return `<p class="admin-summary">Выберите участника для выплаты. Его доступные начисления объединятся в один чек.</p><details class="details"><summary>Общая статистика выплат</summary><div class="copy">${html}</div></details>`;
-    if(data.dashboard){const d=data.dashboard;return `<div class="admin-state">${data.work?'Работа открыта':'STOP WORK'} <span>· AUTO ${d.auto_issue?'вкл.':'выкл.'}</span></div><p class="admin-summary">Очередь: ${d.queue} · На проверке: ${d.waiting_check}</p><details class="details"><summary>Сводка по клубу</summary><div class="copy">${html}</div></details>`;}
-    if(data.wallet){const w=data.wallet;return `<div class="wallet-card"><div class="balance-label">Доступно к выплате</div><div class="balance">${amount(w.available)}<span>USDT</span></div></div><div class="wallet-held">Ждём вывод с PayPal<strong>${amount(w.held)} USDT</strong></div><div class="wallet-line">Игровые баллы DT<strong id="wallet-game-points">${w.game_points??0}</strong></div><div class="wallet-line">Способ выплаты<strong>${w.method==='xrocket'?'xRocket':'CryptoBot'}</strong></div><div class="wallet-line">Выплачено всего<strong>${amount(w.paid)} USDT</strong></div><div class="wallet-line">Выплат за всё время<strong>${w.count_paid}</strong></div>${w.wheel_next_bonus?`<div class="wallet-held">Игры DT · к следующей оплате<strong>+${w.wheel_next_bonus}%</strong><small>Бонусов в очереди: ${w.wheel_bonus_count}</small></div>`:''}<details class="details"><summary>Подробности баланса</summary><div class="copy">${html}</div></details>`;}
-    return `<div class="copy">${html.replace(/^━+\n/gm,'').replace(/\n━+$/gm,'')}</div>`;
+    if(data.payouts)return `<p class="admin-summary">Выберите участника для выплаты. Его доступные начисления объединятся в один чек.</p><details class="details"><summary>Общая статистика выплат</summary><div class="copy" data-no-i18n>${html}</div></details>`;
+    if(data.dashboard){const d=data.dashboard;return `<div class="admin-state">${data.work?'Работа открыта':'STOP WORK'} <span>· AUTO ${d.auto_issue?'вкл.':'выкл.'}</span></div><p class="admin-summary">Очередь: ${d.queue} · На проверке: ${d.waiting_check}</p><details class="details"><summary>Сводка по клубу</summary><div class="copy" data-no-i18n>${html}</div></details>`;}
+    if(data.wallet){const w=data.wallet;return `<div class="wallet-card"><div class="balance-label">Доступно к выплате</div><div class="balance">${amount(w.available)}<span>USDT</span></div></div><div class="wallet-held">Ждём вывод с PayPal<strong>${amount(w.held)} USDT</strong></div><div class="wallet-line">Игровые баллы DT<strong id="wallet-game-points">${w.game_points??0}</strong></div><div class="wallet-line">Способ выплаты<strong>${w.method==='xrocket'?'xRocket':'CryptoBot'}</strong></div><div class="wallet-line">Выплачено всего<strong>${amount(w.paid)} USDT</strong></div><div class="wallet-line">Выплат за всё время<strong>${w.count_paid}</strong></div>${w.wheel_next_bonus?`<div class="wallet-held">Игры DT · к следующей оплате<strong>+${w.wheel_next_bonus}%</strong><small>Бонусов в очереди: ${w.wheel_bonus_count}</small></div>`:''}<details class="details"><summary>Подробности баланса</summary><div class="copy" data-no-i18n>${html}</div></details>`;}
+    return `<div class="copy" data-no-i18n>${html.replace(/^━+\n/gm,'').replace(/\n━+$/gm,'')}</div>`;
   }
   function renderNavigation(data) {
     const tabs = [
@@ -127,16 +127,17 @@
   }
 
   function render(data){
-    const changed=!current||data.version!==current.version||data.user?.status!==current.user?.status;
+    const changed=!current||data.version!==current.version||data.user?.status!==current.user?.status||data.language!==current.language;
+    window.DTI18n.set(data.language);
     const draft=current?.form?.key===data.form?.key?document.getElementById('text-input')?.value:null;
     if(current?.form?.key!==data.form?.key){selectedPhoto=null;if(previewURL)URL.revokeObjectURL(previewURL);previewURL='';}
     current=data;busy(Boolean(data.busy));
-    document.getElementById('notifications').hidden=!(data.user.admin||data.user.status==='approved');
+    document.getElementById('notifications').hidden=Boolean(data.onboarding)||!(data.user.admin||data.user.status==='approved');
     if(!changed)return;
     window.DTWheel?.unmount();
     releaseMedia();
     showNotice((data.notices||[]).join('\n'));
-    if(['blocked','rejected'].includes(data.user.status)&&!data.user.admin){
+    if(['blocked','rejected'].includes(data.user.status)&&!data.user.admin&&data.route!=='language'){
       screen.innerHTML='<section class="entry"><img src="/static/art/support.webp" alt="Альф на связи"><div class="entry-copy"><span>DT TEAM</span><h1>Доступ<br>закрыт.</h1><p>Обратитесь в поддержку.</p><a class="entry-action" href="https://t.me/profitgeld">Написать поддержке ↗</a></div></section>';nav.hidden=true;return;
     }
     if(data.route==='home'&&data.summary){screen.innerHTML=homeHTML(data);}
@@ -162,13 +163,13 @@
     const input=document.getElementById('text-input');if(input)input.value=draft??data.form?.initial??'';
     paintPhoto();
     document.getElementById('back').hidden=data.route==='home';
-    nav.hidden=false;
+    nav.hidden=Boolean(data.onboarding);
     renderNavigation(data);
     tg?.BackButton?.[data.route==='home'?'hide':'show']();
     busy(Boolean(data.busy));
     screen.classList.remove('screen-enter');requestAnimationFrame(()=>screen.classList.add('screen-enter'));
     loadMedia(data);
-    if(!data.busy)refreshUpdates();
+    if(!data.busy&&!data.onboarding)refreshUpdates();
   }
   function updateBadge(){
     const count=events.filter(event=>!readEvents.has(event.id)).length,badge=document.getElementById('notification-count');
@@ -176,13 +177,13 @@
     document.getElementById('notifications').setAttribute('aria-label',count?`Уведомления: ${count} новых`:'Уведомления');
   }
   function drawEvents(){
-    document.getElementById('notification-list').innerHTML=events.length?events.map(event=>`<article class="event ${readEvents.has(event.id)?'':'unread'}"><div class="event-top"><span>${event.tone==='success'?'✓':event.tone==='waiting'?'◷':event.tone==='warning'?'!':'•'}</span><time>${new Date(event.at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</time></div><h3>${escape(event.title)}</h3><p>${escape(event.body)}</p><button data-event-nav="${escape(event.nav)}">${escape(event.label)} →</button></article>`).join(''):'<div class="empty-events"><span>◷</span><h3>Пока нет событий</h3><p>Здесь появятся изменения по вашим PayPal и выплатам.</p></div>';
+    document.getElementById('notification-list').innerHTML=events.length?events.map(event=>`<article data-no-i18n class="event ${readEvents.has(event.id)?'':'unread'}"><div class="event-top"><span>${event.tone==='success'?'✓':event.tone==='waiting'?'◷':event.tone==='warning'?'!':'•'}</span><time>${new Date(event.at).toLocaleString(window.DTI18n.locale,{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</time></div><h3>${escape(event.title)}</h3><p>${escape(event.body)}</p><button data-event-nav="${escape(event.nav)}">${escape(event.label)} →</button></article>`).join(''):'<div class="empty-events"><span>◷</span><h3>Пока нет событий</h3><p>Здесь появятся изменения по вашим PayPal и выплатам.</p></div>';
   }
   function markRead(){events.forEach(event=>readEvents.add(event.id));readEvents=new Set([...readEvents].slice(-300));try{localStorage.setItem('dt-read-events-'+current.user.id,JSON.stringify([...readEvents]));}catch{}updateBadge();}
   function openEvents(){drawEvents();if(!eventPanel.open)eventPanel.showModal();liveAlert.hidden=true;markRead();}
   async function refreshUpdates(){
     clearTimeout(updateTimer);
-    if(!token||updating||document.hidden||!(current?.user.admin||current?.user.status==='approved'))return;
+    if(!token||updating||current?.onboarding||document.hidden||!(current?.user.admin||current?.user.status==='approved'))return;
     updating=true;
     try{
       const initialView = current;
@@ -242,11 +243,12 @@
     if(!current){start();return;}
     if(current.busy){poll();return;}
     if(current.form||current.journey){poll();return;}
-    const refreshButton=current.messages.flatMap(m=>m.rows.flat()).find(b=>b.action&&/обновить/i.test(b.label));
+    const refreshButton=current.messages.flatMap(m=>m.rows.flat()).find(b=>b.action&&/обновить|refresh/i.test(b.label));
     if(refreshButton){act({action:refreshButton.action});return;}
     if(['home','paypal_request','my_paypals','wallet','profile','support','dt_payments','admin_home','wheel','rope','wheel_test','rope_test'].includes(current.route))act({nav:current.route});
     else poll();
   });
+  document.getElementById('language-toggle').addEventListener('click',()=>act({nav:'language'}));
   document.getElementById('back').addEventListener('click',goBack);
   document.getElementById('notifications').addEventListener('click',openEvents);
   document.getElementById('close-notifications').addEventListener('click',()=>eventPanel.close());liveAlert.addEventListener('click',openEvents);
@@ -256,6 +258,7 @@
   const viewport=()=>{document.documentElement.style.setProperty('--safe-bottom',Math.max(tg?.safeAreaInset?.bottom||0,tg?.contentSafeAreaInset?.bottom||0)+'px');document.documentElement.style.setProperty('--safe-top',(tg?.contentSafeAreaInset?.top||0)+'px');document.body.classList.toggle('keyboard-open',Boolean(window.visualViewport&&window.innerHeight-window.visualViewport.height>130));};
   window.visualViewport?.addEventListener('resize',viewport);tg?.onEvent?.('safeAreaChanged',viewport);tg?.onEvent?.('contentSafeAreaChanged',viewport);viewport();
   async function start(){
+    try{await window.DTI18n.ready;}catch{showNotice("Language files unavailable. Please refresh / Обновите Mini App.");return;}
     if(!tg?.initData){
       document.getElementById('loading-label').textContent='Войдите через кнопку «Открыть Mini App» в боте.';
       if(!screen.querySelector('.entry-action'))screen.querySelector('.entry-copy').insertAdjacentHTML('beforeend','<a class="entry-action" href="https://t.me/DT_TEAM_PAYPAL_BOT">Открыть Telegram ↗</a>');return;

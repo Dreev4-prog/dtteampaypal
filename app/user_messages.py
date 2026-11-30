@@ -103,11 +103,16 @@ async def user_message_text(message: Message, state: FSMContext) -> None:
         nonce = secrets.token_hex(8)
         await state.update_data(text=text, nonce=nonce)
         await state.set_state(UserMessageForm.confirm)
-        await message.answer(
-            f"📨 Предпросмотр\nКому: {user_identity_label(user)}\n\n"
-            f"💬 Сообщение от администратора\n\n{text}\n\n"
-            "Нажмите «Отправить» или пришлите новый текст, чтобы заменить черновик.",
-            reply_markup=_draft_menu(nonce, confirm=True), parse_mode=None)
+        from app.i18n import literal_content
+        literal_token = literal_content.set((text, user_identity_label(user)))
+        try:
+            await message.answer(
+                f"📨 Предпросмотр\nКому: {user_identity_label(user)}\n\n"
+                f"💬 Сообщение от администратора\n\n{text}\n\n"
+                "Нажмите «Отправить» или пришлите новый текст, чтобы заменить черновик.",
+                reply_markup=_draft_menu(nonce, confirm=True), parse_mode=None)
+        finally:
+            literal_content.reset(literal_token)
 
 
 @router.callback_query(F.data.startswith("user_message_send:"))
@@ -131,8 +136,13 @@ async def user_message_send(callback: CallbackQuery, state: FSMContext) -> None:
         # Consume before network I/O: a timeout must never trigger an automatic resend.
         await state.clear()
         try:
-            await callback.bot.send_message(
-                recipient_id, "💬 Сообщение от администратора\n\n" + data["text"], parse_mode=None)
+            from app.i18n import literal_content
+            literal_token = literal_content.set((data["text"],))
+            try:
+                await callback.bot.send_message(
+                    recipient_id, "💬 Сообщение от администратора\n\n" + data["text"], parse_mode=None)
+            finally:
+                literal_content.reset(literal_token)
         except TelegramForbiddenError:
             result = "❌ Сообщение не отправлено. Telegram запретил доставку: пользователь мог заблокировать бота."
         except TelegramBadRequest:
