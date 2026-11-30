@@ -1153,7 +1153,10 @@ def paypal_card_admin_menu(
         [InlineKeyboardButton(text="🟢 Сделать свободным", callback_data=f"paypal_mark_available:{tag_id}:{filter_name}")],
     ]
     if status == "warming":
-        rows = [rows[0]]
+        rows = [
+            [InlineKeyboardButton(text="🟢 Снять выдержку", callback_data=f"paypal_warmup_release:{tag_id}:{filter_name}")],
+            rows[0],
+        ]
     if status in {"available", "warming"}:
         rows.append([InlineKeyboardButton(text="🗑 Удалить PayPal", callback_data=f"paypal_delete_ask:{tag_id}:{filter_name}")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data=f"paypal_db_list:{filter_name}:0")])

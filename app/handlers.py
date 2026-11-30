@@ -5992,7 +5992,26 @@ async def paypal_card_admin_handler(callback: CallbackQuery) -> None:
         return
 
     _, tid, filter_name = callback.data.split(":", 2)
-    tag = await get_paypal_tag(int(tid))
+    await _show_paypal_admin_card(callback, int(tid), filter_name)
+
+
+@router.callback_query(F.data.regexp(r"^paypal_warmup_release:[0-9]+:[a-z_]+$"))
+async def paypal_warmup_release_handler(callback: CallbackQuery) -> None:
+    if not is_admin(callback.from_user.id):
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+
+    _, tid, filter_name = callback.data.split(":", 2)
+    tag_id = int(tid)
+    released = await release_warming_paypals(tag_id=tag_id)
+    notice = "PayPal переведён в свободные" if released else "Этот PayPal уже не на выдержке"
+    await _show_paypal_admin_card(callback, tag_id, filter_name, notice=notice)
+
+
+async def _show_paypal_admin_card(
+    callback: CallbackQuery, tag_id: int, filter_name: str, *, notice: str | None = None,
+) -> None:
+    tag = await get_paypal_tag(tag_id)
     if tag is None:
         await callback.answer("Не найден", show_alert=True)
         return
@@ -6009,7 +6028,9 @@ async def paypal_card_admin_handler(callback: CallbackQuery) -> None:
         else "❓ Не указан"
     )
     warming = paypal_is_warming(tag)
-    display_status = "⏳ На выдержке" if tag.status == "available" and warming else tag.status
+    display_status = tag.status
+    if tag.status == "available":
+        display_status = "⏳ На выдержке" if warming else "🟢 Свободный"
     text = (
         f"<b>💳 {escape(tag.tag)}</b>\n\n"
         f"Статус: <b>{display_status}</b>\n"
@@ -6052,7 +6073,7 @@ async def paypal_card_admin_handler(callback: CallbackQuery) -> None:
         "warming" if tag.status == "available" and warming else tag.status,
         restore_working_count=len(deleted_working_requests),
     )
-    await callback.answer()
+    await callback.answer(notice)
     await render_screen(callback, "paypal", text, card_markup)
 
 

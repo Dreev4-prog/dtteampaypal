@@ -84,6 +84,31 @@ class PayPalWarmupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(actual.id, tag.id)
         self.assertEqual(issued.status, 'paypal_issued')
 
+    async def test_card_releases_only_the_selected_paypal(self):
+        selected, _ = await db.add_paypal_tag("@Individual", "PHOTO", "female", delay_hours=24)
+        other, _ = await db.add_paypal_tag("@KeepWaiting", delay_hours=24)
+        screen = RestoreScreen(photo=False)
+        await handlers.paypal_card_admin_handler(screen.callback(f"paypal_card:{selected.id}:warming"))
+        buttons = [b for row in screen.delivered[-1][1].inline_keyboard for b in row]
+        release = next(b for b in buttons if b.callback_data.startswith("paypal_warmup_release:"))
+        denied = self.callback(release.callback_data, uid=1)
+        await handlers.paypal_warmup_release_handler(denied)
+        self.assertEqual(await db.count_available_tags(), 0)
+
+        await handlers.paypal_warmup_release_handler(screen.callback(release.callback_data))
+        caption, markup = screen.delivered[-1]
+        self.assertIn("Статус: <b>🟢 Свободный</b>", caption)
+        self.assertFalse(any(b.callback_data.startswith("paypal_warmup_release:")
+                             for row in markup.inline_keyboard for b in row))
+        updated = await db.get_paypal_tag(selected.id)
+        self.assertEqual((updated.available_from, updated.photo_file_id, updated.gender), (self.now, "PHOTO", "female"))
+        self.assertEqual((await db.get_paypal_tag(other.id)).available_from, other.available_from)
+        self.assertEqual((await db.get_warming_paypal_page())["total"], 1)
+        self.assertEqual(await db.release_warming_paypals(tag_id=selected.id), 0)
+        request = await db.create_request(1, 100, paypal_gender="female")
+        _, issued = await db.issue_paypal(request.id)
+        self.assertEqual(issued.id, selected.id)
+
     async def test_release_all_makes_every_page_issuable_and_notifies_once(self):
         ordinary, _ = await db.add_paypal_tag("@Ordinary")
         protected, _ = await db.add_paypal_tag("@Protected", delay_hours=24)

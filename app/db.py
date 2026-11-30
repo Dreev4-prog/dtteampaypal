@@ -1008,13 +1008,14 @@ async def claim_matured_paypal_stock() -> set[str]:
             return {tag.gender for tag in tags if tag.gender in {"male", "female"}}
 
 
-async def release_warming_paypals() -> int:
-    """End the wait for all stock still on hold using the normal maturity checks."""
+async def release_warming_paypals(*, tag_id: int | None = None) -> int:
+    """End the wait for eligible stock, optionally restricted to one PayPal."""
     async with SessionLocal() as session, session.begin():
         now = paypal_stock_now()
-        result = await session.execute(
-            update(PaypalTag).where(_paypal_warming_condition(now)).values(available_from=now)
-        )
+        query = update(PaypalTag).where(_paypal_warming_condition(now))
+        if tag_id is not None:
+            query = query.where(PaypalTag.id == tag_id)
+        result = await session.execute(query.values(available_from=now))
         return result.rowcount
 
 
