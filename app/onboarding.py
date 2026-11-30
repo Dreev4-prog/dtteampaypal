@@ -31,7 +31,7 @@ async def subscribed(bot, user_id, channel_id, *, force=False):
     lock = _check_locks.setdefault(key, asyncio.Lock())
     async with lock:
         cached = _checks.get(key)
-        if cached and time.monotonic() - cached[0] < (3 if force or cached[1] is not True else 60):
+        if cached and not force and time.monotonic() - cached[0] < (3 if cached[1] is not True else 60):
             return cached[1]
         try:
             member = await bot.get_chat_member(channel_id, user_id, request_timeout=8)

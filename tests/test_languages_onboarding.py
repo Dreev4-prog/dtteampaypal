@@ -112,7 +112,7 @@ class LanguageAndEntranceTests(unittest.IsolatedAsyncioTestCase):
             await self.act(action=self.button('Check subscription'))
             self.assertEqual(self.view['onboarding'], 'subscription')
             self.assertIn('Subscription not found', self.text())
-            onboarding._checks.clear()
+            # Explicit verification must notice a new subscription immediately.
             membership.return_value = self.member()
             await self.act(action=self.button('Check subscription'))
             self.assertIsNone(self.view['onboarding'])
