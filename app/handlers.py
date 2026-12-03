@@ -473,9 +473,10 @@ async def has_access(callback: CallbackQuery) -> bool:
 async def subscription_check_handler(callback: CallbackQuery, state: FSMContext) -> None:
     from app.onboarding import gate, show_gate
     user = await get_user(callback.from_user.id)
-    await state.clear()
-    screen = await gate(callback.bot, user, force=True)
     await callback.answer()
+    screen = await gate(callback.bot, user, force=True)
+    if not screen or not screen.get("preserve_state"):
+        await state.clear()
     if screen:
         await show_gate(callback, screen)
     else:

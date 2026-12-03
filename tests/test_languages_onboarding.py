@@ -1,3 +1,4 @@
+import asyncio
 import re
 import time
 import unittest
@@ -179,6 +180,110 @@ class LanguageAndEntranceTests(unittest.IsolatedAsyncioTestCase):
             onboarding._checks.clear()
             membership.side_effect = TelegramNetworkError(method=GetChatMember(chat_id=-1001778033187, user_id=1), message='offline')
             await self.act(action=self.button('Check subscription'))
-            self.assertEqual(self.view['onboarding'], 'subscription')
-            self.assertIn('Could not check', self.text())
+            self.assertEqual(self.view['onboarding'], 'subscription_retry')
+            self.assertIn('Telegram did not respond', self.text())
+            self.assertNotIn('Subscribe to our channel', self.text())
+            self.assertFalse(any('url' in b for m in self.view['messages'] for row in m['rows'] for b in row))
         self.assertEqual((await db.get_user(1)).status, 'approved')
+
+    def offline(self):
+        return TelegramNetworkError(method=GetChatMember(chat_id=-1001778033187, user_id=1), message='offline')
+
+    async def test_verified_members_survive_telegram_failure_and_process_restart(self):
+        await self.enable_entrance()
+        await db.set_user_language(1, 'en')
+        with patch.object(self.bot, 'get_chat_member', new=AsyncMock(return_value=self.member())) as membership:
+            await self.login()
+            await self.act(nav='paypal_request')
+            await self.act(input={'text': '50'})
+            self.assertEqual(self.view['journey']['step'], 2)
+            original_check = await db.get_app_setting(onboarding.membership_key(self.bot.id, -1001778033187, 1))
+            # Memory eviction or a deployment must not lose the last verified result.
+            onboarding._checks.clear()
+            membership.side_effect = self.offline()
+            state = await self.client.get('/api/state', headers=self.headers)
+            self.view = await state.json()
+            self.assertIsNone(self.view['onboarding'])
+            self.assertEqual(self.view['journey']['step'], 2)
+            self.assertEqual(original_check, await db.get_app_setting(onboarding.membership_key(self.bot.id, -1001778033187, 1)))
+            count = membership.await_count
+            for _ in range(3):
+                self.assertEqual((await self.client.get('/api/updates', headers=self.headers)).status, 200)
+            self.assertEqual(membership.await_count, count)
+            # Explicit checks still reach Telegram, but a timeout cannot revoke access.
+            self.assertTrue(await onboarding.subscribed(self.bot, 1, -1001778033187, force=True))
+            self.assertEqual(membership.await_count, count + 1)
+
+    async def test_grace_expires_and_does_not_transfer_to_another_channel_or_user(self):
+        await self.enable_entrance()
+        await db.set_user_language(1, 'en')
+        key = onboarding.membership_key(self.bot.id, -1001778033187, 1)
+        with patch.object(self.bot, 'get_chat_member', new=AsyncMock(side_effect=self.offline())):
+            await db.set_app_setting(key, str(time.time() - onboarding.VERIFIED_GRACE - 1))
+            self.assertIsNone(await onboarding.subscribed(self.bot, 1, -1001778033187))
+            onboarding._checks.clear()
+            await db.set_app_setting(key, str(time.time()))
+            self.assertIsNone(await onboarding.subscribed(self.bot, 1, -100999))
+            self.assertIsNone(await onboarding.subscribed(self.bot, 2, -1001778033187))
+            self.assertTrue(await onboarding.subscribed(self.bot, 1, -1001778033187))
+
+    async def test_departure_revokes_persistent_verification_even_during_later_outage(self):
+        await self.enable_entrance()
+        channel = -1001778033187
+        with patch.object(self.bot, 'get_chat_member', new=AsyncMock(return_value=self.member())) as membership:
+            self.assertTrue(await onboarding.subscribed(self.bot, 1, channel))
+            membership.return_value = self.member('left')
+            self.assertFalse(await onboarding.subscribed(self.bot, 1, channel, force=True))
+            onboarding._checks.clear()
+            membership.side_effect = self.offline()
+            self.assertIsNone(await onboarding.subscribed(self.bot, 1, channel))
+
+    async def test_membership_statuses_and_concurrent_checks(self):
+        await self.enable_entrance()
+        for status, is_member, expected in [('member', False, True), ('administrator', False, True),
+                                          ('creator', False, True), ('restricted', True, True),
+                                          ('restricted', False, False), ('left', False, False), ('kicked', False, False)]:
+            with self.subTest(status=status, is_member=is_member):
+                onboarding._checks.clear()
+                member = SimpleNamespace(status=status, is_member=is_member)
+                with patch.object(self.bot, 'get_chat_member', new=AsyncMock(return_value=member)) as membership:
+                    result = await asyncio.gather(*(onboarding.subscribed(self.bot, 1, -1001778033187) for _ in range(5)))
+                    self.assertEqual(result, [expected] * 5)
+                    membership.assert_awaited_once()
+
+    async def test_unknown_subscription_stays_closed_without_resetting_native_form(self):
+        await self.enable_entrance()
+        await db.set_user_language(1, 'en')
+        state = self.dp.fsm.get_context(bot=self.bot, chat_id=1, user_id=1)
+        await state.set_state('PaypalRequestForm:amount')
+        await state.set_data({'existing_draft': 'keep'})
+        actor = User(id=1, is_bot=False, first_name='Member')
+        msg = Message(message_id=1, date=int(time.time()), chat=Chat(id=1, type='private'), from_user=actor, text='50')
+        with patch.object(self.bot, 'get_chat_member', new=AsyncMock(side_effect=self.offline())):
+            await self.dp.feed_update(self.bot, Update(update_id=1, message=msg))
+            self.assertEqual(await state.get_state(), 'PaypalRequestForm:amount')
+            self.assertEqual(await state.get_data(), {'existing_draft': 'keep'})
+            cb = CallbackQuery(id='retry', from_user=actor, chat_instance='test', message=msg, data='subscription_check')
+            await self.dp.feed_update(self.bot, Update(update_id=2, callback_query=cb))
+            self.assertEqual(await state.get_data(), {'existing_draft': 'keep'})
+            self.assertTrue(any('Telegram did not respond' in (getattr(m, 'caption', '') or '') for m in self.fake.calls))
+            await self.login()
+            self.assertEqual(self.view['onboarding'], 'subscription_retry')
+            for path in ('/api/wheel', '/api/rope', '/api/updates'):
+                self.assertEqual((await self.client.get(path, headers=self.headers)).status, 403)
+
+    async def test_persistence_failure_does_not_discard_live_verification(self):
+        with patch.object(db, 'get_app_setting', new=AsyncMock(side_effect=TimeoutError)), \
+             patch.object(db, 'set_app_setting', new=AsyncMock(side_effect=TimeoutError)), \
+             patch.object(self.bot, 'get_chat_member', new=AsyncMock(return_value=self.member())):
+            self.assertTrue(await onboarding.subscribed(self.bot, 1, -1001778033187))
+
+    async def test_grace_deadline_is_not_extended_by_retry_cache(self):
+        channel = -1001778033187
+        await db.set_app_setting(onboarding.membership_key(self.bot.id, channel, 1),
+                                 str(time.time() - onboarding.VERIFIED_GRACE + 1))
+        with patch.object(self.bot, 'get_chat_member', new=AsyncMock(side_effect=TimeoutError)):
+            before = time.monotonic()
+            self.assertTrue(await onboarding.subscribed(self.bot, 1, channel))
+            entry = onboarding._checks[(self.bot.id, channel, 1)]
+            self.assertLessEqual(entry.expires_at - before, 1.1)

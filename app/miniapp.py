@@ -340,7 +340,8 @@ class MiniApp:
             if screen and (nav == "language" or callback == "language"):
                 session.gate_step = screen["step"]
             if screen and not allowed_gate:
-                await state.clear()
+                if not screen.get("preserve_state"):
+                    await state.clear()
                 await show_gate(self.incoming(session), screen)
             elif nav == "request_back":
                 from app.handlers import PaypalRequestForm
@@ -414,8 +415,8 @@ class MiniApp:
                 "summary": {k: float(v) for k, v in summary.items()} if summary else None,
                 "work": await db.is_work_enabled(),
                 "messages": public_records(session), "notices": session.notices,
-                "form": form_description(form_state, state_data),
-                "journey": journey_description(form_state, state_data),
+                "form": form_description(form_state, state_data) if not session.gate_step else None,
+                "journey": journey_description(form_state, state_data) if not session.gate_step else None,
                 "wheel": await wheel.summary(session.user.id) if (approved or admin) and not session.gate_step else {"enabled": False},
             }
             if session.route in {"wheel", "rope"} and (approved or admin):
