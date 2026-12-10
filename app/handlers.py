@@ -5437,6 +5437,7 @@ async def happy_hours_launch_confirm(callback: CallbackQuery) -> None:
         )
         return
 
+    await callback.answer("🔥 Happy Hours запущены")
     user_ids = await list_approved_user_ids()
     sent = 0
     failed = 0
@@ -5475,7 +5476,6 @@ async def happy_hours_launch_confirm(callback: CallbackQuery) -> None:
         "нажмёт «Я оплатил» и отправит оплату на проверку.",
         happy_hours_menu(True, bool(campaign.photo_file_id)),
     )
-    await callback.answer("🔥 Happy Hours запущены")
 
 
 @router.callback_query(F.data == "happy_hours_stop")
@@ -6508,7 +6508,7 @@ async def paypal_mark_status_handler(callback: CallbackQuery) -> None:
         await _show_warming_paypals(callback)
         return
     tags = await list_paypal_tags(filter_name)
-    await callback.message.edit_caption(caption=f"<b>💳 PayPal: {filter_name}</b>\n\nНайдено: <b>{len(tags)}</b>", reply_markup=paypal_list_menu(tags, filter_name))
+    await render_screen(callback, "paypal", caption=f"<b>💳 PayPal: {filter_name}</b>\n\nНайдено: <b>{len(tags)}</b>", reply_markup=paypal_list_menu(tags, filter_name))
     await callback.answer("Статус обновлён")
 
 
@@ -6516,7 +6516,7 @@ async def paypal_mark_status_handler(callback: CallbackQuery) -> None:
 async def working_dates_handler(callback: CallbackQuery) -> None:
     if not is_admin(callback.from_user.id): return
     rows=await get_working_dates()
-    await callback.message.edit_caption(caption="<b>👤 PayPal в работе по датам</b>\n\nВыберите дату выдачи:", reply_markup=working_dates_menu(rows)); await callback.answer()
+    await render_screen(callback, "paypal", caption="<b>👤 PayPal в работе по датам</b>\n\nВыберите дату выдачи:", reply_markup=working_dates_menu(rows)); await callback.answer()
 
 
 @router.callback_query(F.data.startswith("working_day:"))
@@ -6525,7 +6525,7 @@ async def working_day_handler(callback: CallbackQuery) -> None:
     day=callback.data.split(":",1)[1]; reqs=await get_working_requests_by_date(day)
     await _attach_request_display(reqs)
     total=sum(r.amount for r in reqs)
-    await callback.message.edit_caption(caption=f"<b>📅 PayPal в работе за {day}</b>\n\nКоличество: <b>{len(reqs)}</b>\nОбщая сумма: <b>{total} €</b>", reply_markup=working_day_menu(day,reqs)); await callback.answer()
+    await render_screen(callback, "paypal", caption=f"<b>📅 PayPal в работе за {day}</b>\n\nКоличество: <b>{len(reqs)}</b>\nОбщая сумма: <b>{total} €</b>", reply_markup=working_day_menu(day,reqs)); await callback.answer()
 
 
 @router.callback_query(F.data.startswith("collect_notify:"))
@@ -6627,7 +6627,7 @@ async def collect_take_ask_handler(callback: CallbackQuery) -> None:
     day = callback.data.split(":", 1)[1]
     reqs = await get_working_requests_by_date(day)
     total = sum(req.amount for req in reqs)
-    await callback.message.edit_caption(
+    await render_screen(callback, "paypal",
         caption=(
             f"<b>⚠️ Забрать все PayPal в ожидании оплаты за {day}?</b>\n\n"
             f"Количество: <b>{len(reqs)}</b>\n"
@@ -6664,7 +6664,7 @@ async def collect_take_confirm_handler(callback: CallbackQuery) -> None:
         except Exception:
             pass
     remaining = await get_working_requests_by_date(day)
-    await callback.message.edit_caption(
+    await render_screen(callback, "paypal",
         caption=(
             f"<b>✅ PayPal переданы в возвраты для проверки</b>\n\n"
             f"Дата: <b>{day}</b>\n"
@@ -6714,7 +6714,7 @@ async def working_card_handler(callback: CallbackQuery) -> None:
                 f" · {linked_req.amount} €{current_mark}"
             )
 
-    await callback.message.edit_caption(
+    await render_screen(callback, "paypal",
         caption=text,
         reply_markup=working_card_menu(
             req.id,
@@ -6747,7 +6747,7 @@ async def duplicate_cancel_ask_handler(callback: CallbackQuery) -> None:
         await callback.answer("У этого PayPal больше нет дублей", show_alert=True)
         return
 
-    await callback.message.edit_caption(
+    await render_screen(callback, "paypal",
         caption=(
             "<b>⚠️ Отменить ошибочную выдачу?</b>\n\n"
             f"Пользователь: <b>{username}</b>\n"
@@ -6807,7 +6807,7 @@ async def duplicate_cancel_confirm_handler(callback: CallbackQuery) -> None:
         )
     else:
         remaining = await get_working_requests_by_date(day)
-        await callback.message.edit_caption(
+        await render_screen(callback, "paypal",
             caption=(
                 "<b>✅ Ошибочная выдача отменена</b>\n\n"
                 f"Осталось активных выдач этого PayPal: <b>{remaining_count}</b>\n"
@@ -6851,9 +6851,9 @@ async def working_money_received_handler(callback: CallbackQuery) -> None:
         f"{_confirmation_delivery_warning(req)}"
     )
     if day == "search":
-        await callback.message.edit_caption(caption=text, reply_markup=working_search_results_menu([]))
+        await render_screen(callback, "paypal", caption=text, reply_markup=working_search_results_menu([]))
     else:
-        await callback.message.edit_caption(caption=text, reply_markup=working_day_menu(day, remaining))
+        await render_screen(callback, "paypal", caption=text, reply_markup=working_day_menu(day, remaining))
     await callback.answer("Оплата подтверждена")
 
 
@@ -6868,7 +6868,7 @@ async def working_notify_ask_handler(callback: CallbackQuery) -> None:
         await callback.answer("PayPal уже не находится в работе", show_alert=True)
         return
     tag = await get_paypal_tag(req.paypal_tag_id)
-    await callback.message.edit_caption(
+    await render_screen(callback, "paypal",
         caption=(
             "<b>⏳ Отправить индивидуальное предупреждение?</b>\n\n"
             f"PayPal: <code>{tag.tag if tag else '—'}</code>\n"
@@ -6906,7 +6906,7 @@ async def working_notify_confirm_handler(callback: CallbackQuery) -> None:
     except Exception:
         await callback.answer("Не удалось отправить уведомление", show_alert=True)
         return
-    await callback.message.edit_caption(
+    await render_screen(callback, "paypal",
         caption=(
             "<b>✅ Индивидуальное предупреждение отправлено</b>\n\n"
             f"PayPal: <code>{tag.tag if tag else '—'}</code>\n"
@@ -6990,7 +6990,7 @@ async def working_recall_ask_handler(callback: CallbackQuery) -> None:
         "gestoppt": "пометить PayPal как Gestop",
         "deleted": "удалить PayPal из активной базы",
     }
-    await callback.message.edit_caption(
+    await render_screen(callback, "paypal",
         caption=(
             f"<b>⚠️ Подтверждение</b>\n\n"
             f"Вы действительно хотите {labels[action]}?\n\n"
@@ -7050,13 +7050,13 @@ async def working_recall_confirm_handler(callback: CallbackQuery) -> None:
     reqs = await get_working_requests_by_date(day) if day != "search" else []
     await _attach_request_display(reqs)
     if day == "search":
-        await callback.message.edit_caption(
+        await render_screen(callback, "paypal",
             caption="✅ PayPal обработан. Выполните новый поиск или вернитесь к датам.",
             reply_markup=working_search_results_menu([]),
         )
     else:
         total = sum(r.amount for r in reqs)
-        await callback.message.edit_caption(
+        await render_screen(callback, "paypal",
             caption=f"<b>📅 PayPal в работе за {day}</b>\n\nКоличество: <b>{len(reqs)}</b>\nОбщая сумма: <b>{total} €</b>",
             reply_markup=working_day_menu(day, reqs),
         )
@@ -7070,7 +7070,7 @@ async def working_delete_day_ask_handler(callback: CallbackQuery) -> None:
         return
     day = callback.data.split(":", 1)[1]
     reqs = await get_working_requests_by_date(day)
-    await callback.message.edit_caption(
+    await render_screen(callback, "paypal",
         caption=(
             f"<b>⚠️ Удалить все PayPal за {day}?</b>\n\n"
             f"Будет удалено: <b>{len(reqs)}</b>\n\n"
@@ -7100,7 +7100,7 @@ async def working_delete_day_confirm_handler(callback: CallbackQuery) -> None:
             )
         except Exception:
             pass
-    await callback.message.edit_caption(
+    await render_screen(callback, "paypal",
         caption=f"✅ <b>Очистка за {day} завершена</b>\n\nУдалено PayPal: <b>{len(affected)}</b>",
         reply_markup=working_dates_menu(await get_working_dates()),
     )
@@ -7149,7 +7149,7 @@ async def working_search_start_handler(callback: CallbackQuery, state: FSMContex
         await callback.answer("Нет доступа", show_alert=True)
         return
     await state.set_state(WorkingSearch.query)
-    await callback.message.edit_caption(
+    await render_screen(callback, "paypal",
         caption=(
             "<b>🔍 Поиск PayPal в работе</b>\n\n"
             "Введите PayPal, username, имя пользователя или Telegram ID."
@@ -7665,7 +7665,7 @@ async def quick_notify_menu_handler(callback: CallbackQuery) -> None:
     if not is_admin(callback.from_user.id):
         await callback.answer("Нет доступа", show_alert=True); return
     _, request_id, day = callback.data.split(":", 2)
-    await callback.message.edit_caption(
+    await render_screen(callback, "paypal",
         caption="📣 <b>Индивидуальное уведомление</b>\n\nВыберите готовое сообщение или напишите своё.",
         reply_markup=quick_notify_menu(int(request_id), day),
     )

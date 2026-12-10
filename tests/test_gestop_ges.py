@@ -178,7 +178,7 @@ class GestopGeSTests(unittest.IsolatedAsyncioTestCase):
         req, _ = await self.reissued_request()
         callback = self.callback(f"working_money_received:{req.id}:search")
         await handlers.working_money_received_handler(callback)
-        self.assertIn("<b>GeS</b>", callback.message.edit_caption.await_args.kwargs["caption"])
+        self.assertIn("<b>GeS</b>", self.render.await_args.kwargs["caption"])
         sent = callback.bot.send_message.await_args.args
         self.assertEqual(sent[0], 1)
         self.assertNotIn("GeS", sent[1])

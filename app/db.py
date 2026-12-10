@@ -397,7 +397,7 @@ class AutoPostRun(Base):
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
-engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+engine = create_async_engine(settings.database_url, pool_pre_ping=True, pool_recycle=1800)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 
@@ -3348,14 +3348,14 @@ async def get_app_settings(defaults: dict[str, str]) -> dict[str, str]:
 
 
 async def set_app_setting(key: str, value: str) -> None:
-    async with SessionLocal() as session:
-        row = await session.get(AppSetting, key)
-        if row is None:
-            session.add(AppSetting(key=key, value=value, updated_at=datetime.utcnow()))
-        else:
-            row.value = value
-            row.updated_at = datetime.utcnow()
-        await session.commit()
+    # One round trip; simultaneous first writes cannot race on the primary key.
+    async with SessionLocal() as session, session.begin():
+        await session.execute(text("""
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES (:key, :value, :updated_at)
+            ON CONFLICT (key) DO UPDATE
+            SET value = excluded.value, updated_at = excluded.updated_at
+        """), {"key": key, "value": value, "updated_at": datetime.utcnow()})
 
 
 async def is_work_enabled() -> bool:

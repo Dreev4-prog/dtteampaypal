@@ -9,8 +9,9 @@ from pathlib import Path
 from weakref import WeakValueDictionary
 
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.types import FSInputFile, InputMediaPhoto, Message
+from aiohttp import ClientConnectorError, ClientSSLError
 
 log = logging.getLogger(__name__)
 
@@ -106,7 +107,19 @@ class PhotoCacheTransport(BaseRequestMiddleware):
     async def request(make_request, bot, method, photo=None):
         start = time.perf_counter()
         try:
-            return await make_request(bot, method)
+            try:
+                return await make_request(bot, method)
+            except TelegramNetworkError as exc:
+                # aiogram wraps aiohttp errors via implicit exception chaining.
+                # A failed connection has sent no request. Read timeouts and
+                # disconnects after connecting have ambiguous delivery: no retry.
+                cause = exc.__cause__ or exc.__context__
+                if not isinstance(cause, ClientConnectorError) or isinstance(cause, ClientSSLError):
+                    raise
+                log.warning("Telegram connection failed before send; retrying method=%s",
+                            method.__api_method__)
+                await asyncio.sleep(0.2)
+                return await make_request(bot, method)
         finally:
             elapsed = round((time.perf_counter() - start) * 1000)
             if photo or (elapsed >= 2000 and method.__api_method__ != "getUpdates"):

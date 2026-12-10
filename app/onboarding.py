@@ -16,6 +16,7 @@ VERSION = 1
 VERIFIED_GRACE = 24 * 60 * 60
 SUCCESS_TTL = 60
 ERROR_TTL = 30
+CACHE_WRITE_TIMEOUT = 3
 log = logging.getLogger(__name__)
 _checks = OrderedDict()
 _check_locks = WeakValueDictionary()
@@ -44,7 +45,7 @@ async def last_verified(key):
 
 async def save_verified(key, verified_at):
     try:
-        await asyncio.wait_for(db.set_app_setting(key, str(verified_at)), timeout=1)
+        await asyncio.wait_for(db.set_app_setting(key, str(verified_at)), timeout=CACHE_WRITE_TIMEOUT)
     except Exception as exc:
         log.warning("Subscription cache write failed (%s)", type(exc).__name__)
 
