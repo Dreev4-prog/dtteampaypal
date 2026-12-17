@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import re
@@ -5,7 +6,7 @@ import re
 from typing import Awaitable, Callable, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Float, Integer, Numeric, String, UniqueConstraint, CheckConstraint, Index, select, text, func, or_, and_, case, literal, null, union_all, update
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Float, Integer, Numeric, String, UniqueConstraint, CheckConstraint, Index, select, text, func, or_, and_, case, literal, null, union_all, update, delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -128,6 +129,10 @@ class PaypalStockWaitlist(Base):
         default=datetime.utcnow,
         server_default=func.now(),
     )
+    # Pending through STOP, network failures and restarts. A short lease in
+    # next_attempt_at also keeps competing workers from sending the same alert.
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    next_attempt_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
 class UserPaypalExclusion(Base):
@@ -425,6 +430,7 @@ async def init_db() -> None:
         from app.rope import grant_admin_trials
         await grant_admin_trials(conn, settings.admin_ids)
         await _migrate_paypal_warmup(conn)
+        await _migrate_stock_notifications(conn)
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS language_code VARCHAR(2) NOT NULL DEFAULT 'ru'"))
         await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS language_selected_version INTEGER NOT NULL DEFAULT 0"))
 
@@ -980,6 +986,18 @@ async def _migrate_paypal_warmup(conn) -> None:
     ))
 
 
+async def _migrate_stock_notifications(conn) -> None:
+    table = "paypal_stock_waitlist"
+    sqlite = conn.dialect.name == "sqlite"
+    if sqlite:
+        existing = {row[1] for row in await conn.execute(text(f"PRAGMA table_info({table})"))}
+    for name, kind in (("attempts", "INTEGER NOT NULL DEFAULT 0"), ("next_attempt_at", "TIMESTAMP")):
+        if sqlite and name in existing:
+            continue
+        guard = "" if sqlite else "IF NOT EXISTS "
+        await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {guard}{name} {kind}"))
+
+
 def paypal_is_warming(tag: PaypalTag) -> bool:
     return tag.available_from is not None and tag.available_from > paypal_stock_now()
 
@@ -1010,7 +1028,7 @@ def _paypal_availability_deadline(delay_hours: int) -> datetime | None:
 
 
 async def claim_matured_paypal_stock() -> set[str]:
-    """Claim replenishment notifications once; availability itself needs no worker."""
+    """Mark matured tags once. Actual delivery is tracked separately per subscriber."""
     async with SessionLocal() as session:
         async with session.begin():
             now = paypal_stock_now()
@@ -1486,59 +1504,63 @@ async def get_requestable_paypal_gender_counts(
     physical stock can satisfy before the admin issues them.
     """
     async with SessionLocal() as session:
-        free_stmt = select(
-            PaypalTag.gender,
-            func.count(PaypalTag.id),
-        ).where(_paypal_available_condition())
+        return await _requestable_paypal_gender_counts(session, user_id)
 
-        if user_id is not None:
-            refused_by_user = (
-                select(UserPaypalExclusion.id)
-                .where(
-                    UserPaypalExclusion.user_id == user_id,
-                    UserPaypalExclusion.paypal_tag_id == PaypalTag.id,
-                )
-                .exists()
+
+async def _requestable_paypal_gender_counts(session: AsyncSession, user_id: int | None) -> dict[str, int]:
+    free_stmt = select(
+        PaypalTag.gender,
+        func.count(PaypalTag.id),
+    ).where(_paypal_available_condition())
+
+    if user_id is not None:
+        refused_by_user = (
+            select(UserPaypalExclusion.id)
+            .where(
+                UserPaypalExclusion.user_id == user_id,
+                UserPaypalExclusion.paypal_tag_id == PaypalTag.id,
             )
-            free_stmt = free_stmt.where(~refused_by_user)
+            .exists()
+        )
+        free_stmt = free_stmt.where(~refused_by_user)
 
-        free_rows = (
-            await session.execute(
-                free_stmt.group_by(PaypalTag.gender)
-            )
-        ).all()
-        pending_rows = (
-            await session.execute(
-                select(Request.paypal_gender, func.count(Request.id))
-                .where(Request.status == "waiting_issue")
-                .group_by(Request.paypal_gender)
-            )
-        ).all()
+    free_rows = (
+        await session.execute(
+            free_stmt.group_by(PaypalTag.gender)
+        )
+    ).all()
+    pending_rows = (
+        await session.execute(
+            select(Request.paypal_gender, func.count(Request.id))
+            .where(Request.status == "waiting_issue")
+            .group_by(Request.paypal_gender)
+        )
+    ).all()
 
-        free = {"male": 0, "female": 0}
-        pending = {"male": 0, "female": 0}
+    free = {"male": 0, "female": 0}
+    pending = {"male": 0, "female": 0}
 
-        for gender, count in free_rows:
-            normalized = (gender or "").lower()
-            if normalized in free:
-                free[normalized] += int(count or 0)
+    for gender, count in free_rows:
+        normalized = (gender or "").lower()
+        if normalized in free:
+            free[normalized] += int(count or 0)
 
-        for gender, count in pending_rows:
-            normalized = (gender or "").lower()
-            if normalized in pending:
-                pending[normalized] += int(count or 0)
+    for gender, count in pending_rows:
+        normalized = (gender or "").lower()
+        if normalized in pending:
+            pending[normalized] += int(count or 0)
 
-        male = max(0, free["male"] - pending["male"])
-        female = max(0, free["female"] - pending["female"])
-        return {
-            "male": male,
-            "female": female,
-            "total": male + female,
-            "free_male": free["male"],
-            "free_female": free["female"],
-            "reserved_male": pending["male"],
-            "reserved_female": pending["female"],
-        }
+    male = max(0, free["male"] - pending["male"])
+    female = max(0, free["female"] - pending["female"])
+    return {
+        "male": male,
+        "female": female,
+        "total": male + female,
+        "free_male": free["male"],
+        "free_female": free["female"],
+        "reserved_male": pending["male"],
+        "reserved_female": pending["female"],
+    }
 
 
 async def subscribe_paypal_stock_waitlist(
@@ -1550,6 +1572,8 @@ async def subscribe_paypal_stock_waitlist(
         raise ValueError("Unsupported stock waitlist gender")
 
     async with SessionLocal() as session:
+        # Serialize double taps, including submissions from two surfaces.
+        await session.get(User, user_id, with_for_update=True)
         existing = await session.scalar(
             select(PaypalStockWaitlist).where(
                 PaypalStockWaitlist.user_id == user_id,
@@ -1569,41 +1593,65 @@ async def subscribe_paypal_stock_waitlist(
         return True
 
 
-async def list_paypal_stock_waiters(gender: str) -> list[int]:
+async def list_paypal_stock_waiters(gender: str, *, due_only: bool = False) -> list[int]:
     """Users waiting for the selected gender or any PayPal."""
     if gender not in {"male", "female"}:
         return []
-    async with SessionLocal() as session:
-        rows = await session.scalars(
-            select(PaypalStockWaitlist.user_id)
-            .where(
-                PaypalStockWaitlist.gender.in_((gender, "any"))
-            )
-            .distinct()
-            .order_by(PaypalStockWaitlist.user_id)
+    wait = PaypalStockWaitlist
+    stmt = select(wait.user_id).where(wait.gender.in_((gender, "any")))
+    if due_only:
+        stmt = stmt.join(User, User.id == wait.user_id).where(
+            User.status == "approved",
+            or_(wait.next_attempt_at.is_(None), wait.next_attempt_at <= paypal_stock_now()),
         )
-        return [int(user_id) for user_id in rows]
+    async with SessionLocal() as session:
+        return list(await session.scalars(stmt.distinct().order_by(wait.user_id)))
 
 
-async def clear_paypal_stock_waiter_after_notification(
-    user_id: int,
-    gender: str,
-) -> None:
-    """Remove only subscriptions satisfied by this notification."""
+@dataclass(frozen=True)
+class StockNotice:
+    ids: tuple[int, ...]
+    lease_until: datetime
+    attempts: int
+    count: int
+
+
+async def claim_stock_notice(user_id: int, gender: str) -> StockNotice | None:
+    """Claim overlapping subscriptions together. Never hold a DB lock during Telegram I/O."""
     if gender not in {"male", "female"}:
-        return
-    async with SessionLocal() as session:
-        rows = list(
-            await session.scalars(
-                select(PaypalStockWaitlist).where(
-                    PaypalStockWaitlist.user_id == user_id,
-                    PaypalStockWaitlist.gender.in_((gender, "any")),
-                )
-            )
-        )
+        return None
+    async with SessionLocal() as session, session.begin():
+        user = await session.get(User, user_id, with_for_update={"skip_locked": True})
+        if user is None or user.status != "approved":
+            return None
+        rows = list(await session.scalars(select(PaypalStockWaitlist).where(
+            PaypalStockWaitlist.user_id == user_id,
+            PaypalStockWaitlist.gender.in_((gender, "any")),
+        ).with_for_update()))
+        now = paypal_stock_now()
+        if not rows or any(row.next_attempt_at and row.next_attempt_at > now for row in rows):
+            return None
+        count = (await _requestable_paypal_gender_counts(session, user_id))[gender]
+        if not count or await session.scalar(select(AppSetting.value).where(AppSetting.key == "work_enabled")) != "1":
+            return None
+        lease_until = now + timedelta(minutes=2)
         for row in rows:
-            await session.delete(row)
-        await session.commit()
+            row.next_attempt_at = lease_until
+        return StockNotice(tuple(row.id for row in rows), lease_until, max(row.attempts for row in rows), count)
+
+
+async def finish_stock_notice(notice: StockNotice, *, retry_seconds: int | None = None) -> None:
+    """A late response cannot clear a newer subscription or another worker's lease."""
+    wait = PaypalStockWaitlist
+    claimed = (wait.id.in_(notice.ids), wait.next_attempt_at == notice.lease_until)
+    async with SessionLocal() as session, session.begin():
+        if retry_seconds is None:
+            await session.execute(delete(wait).where(*claimed))
+        else:
+            await session.execute(update(wait).where(*claimed).values(
+                attempts=notice.attempts + 1,
+                next_attempt_at=paypal_stock_now() + timedelta(seconds=retry_seconds),
+            ))
 
 
 async def get_paypal_stock_waitlist_counts() -> dict[str, int]:

@@ -27,6 +27,10 @@ from aiogram.types import (
 )
 
 from app import dt_payments_channel
+from app.stock_warmup import (
+    notify_stock_after_replenishment as _notify_stock_after_replenishment,
+    request_stock_scan,
+)
 from app.config import settings
 from app.keyboards import language_menu, with_language
 from app.db import set_user_language
@@ -43,8 +47,6 @@ from app.db import (
     count_available_tags,
     get_requestable_paypal_gender_counts,
     subscribe_paypal_stock_waitlist,
-    list_paypal_stock_waiters,
-    clear_paypal_stock_waiter_after_notification,
     get_paypal_stock_waitlist_counts,
     count_active_requests,
     count_waiting_requests,
@@ -691,63 +693,6 @@ async def membership_block(callback: CallbackQuery) -> None:
     await callback.bot.send_message(user_id, "🚫 Ваш доступ к сервису заблокирован.")
     await callback.message.edit_text(callback.message.html_text + "\n\n🚫 <b>Заблокирован</b>")
     await callback.answer("Пользователь заблокирован")
-
-
-async def _notify_paypal_stock_waiters(
-    bot,
-    gender: str,
-    available_count: int,
-) -> int:
-    """Notify subscribers once when the requested PayPal type is available."""
-    if gender not in {"male", "female"} or available_count <= 0:
-        return 0
-
-    user_ids = await list_paypal_stock_waiters(gender)
-    if not user_ids:
-        return 0
-
-    is_male = gender == "male"
-    title = (
-        "🟢 <b>МУЖСКИЕ PAYPAL СНОВА ДОСТУПНЫ</b>"
-        if is_male
-        else "🟢 <b>ЖЕНСКИЕ PAYPAL СНОВА ДОСТУПНЫ</b>"
-    )
-    type_line = "👨 Мужские" if is_male else "👩 Женские"
-    sent = 0
-
-    for user_id in user_ids:
-        try:
-            await bot.send_message(
-                user_id,
-                f"{title}\n\n"
-                f"{type_line} PayPal появились в наличии.\n"
-                f"Сейчас доступно для новых заявок: "
-                f"<b>{available_count}</b>\n\n"
-                "Можете создать новую заявку.",
-                reply_markup=paypal_stock_available_menu(),
-            )
-            await clear_paypal_stock_waiter_after_notification(
-                user_id,
-                gender,
-            )
-            sent += 1
-        except Exception:
-            # Keep the subscription if Telegram delivery failed.
-            pass
-
-    return sent
-
-
-async def _notify_stock_after_replenishment(
-    bot,
-    gender: str,
-) -> int:
-    counts = await get_requestable_paypal_gender_counts()
-    return await _notify_paypal_stock_waiters(
-        bot,
-        gender,
-        counts.get(gender, 0),
-    )
 
 
 def _paypal_work_limit_user_text(info: dict) -> str:
@@ -2276,6 +2221,7 @@ async def work_start_handler(callback: CallbackQuery) -> None:
     async with _work_broadcast_lock:
         already_enabled = await is_work_enabled()
         await set_work_enabled(True)
+        request_stock_scan()
 
         # Answer callback immediately so Telegram does not keep the button
         # spinner alive while the notification broadcast is running.
@@ -5722,6 +5668,8 @@ async def _finish_return(
     if item is None:
         await callback.answer("Возврат уже обработан", show_alert=True)
         return
+    if action == "returned":
+        request_stock_scan()
 
     messages = {
         "returned": "✅ PayPal проверен и возвращён в работу.",
@@ -5879,6 +5827,8 @@ async def paypal_warmup_release_all_handler(callback: CallbackQuery) -> None:
         await callback.answer("Нет доступа", show_alert=True)
         return
     released = await release_warming_paypals()
+    if released:
+        request_stock_scan()
     await callback.answer(f"Переведено в свободные: {released}" if released else "На выдержке больше нет PayPal")
     await _show_warming_paypals(callback)
 
@@ -6067,6 +6017,8 @@ async def paypal_warmup_release_handler(callback: CallbackQuery) -> None:
     _, tid, filter_name = callback.data.split(":", 2)
     tag_id = int(tid)
     released = await release_warming_paypals(tag_id=tag_id)
+    if released:
+        request_stock_scan()
     notice = "PayPal переведён в свободные" if released else "Этот PayPal уже не на выдержке"
     await _show_paypal_admin_card(callback, tag_id, filter_name, notice=notice)
 
@@ -6222,6 +6174,7 @@ async def paypal_gender_set_handler(callback: CallbackQuery) -> None:
         )
         return
 
+    request_stock_scan()
     gender_label = "👨 Мужской" if tag.gender == "male" else "👩 Женский"
     text = (
         "✅ <b>Пол PayPal изменён</b>\n\n"
@@ -6474,6 +6427,7 @@ async def paypal_restore_confirm_handler(callback: CallbackQuery) -> None:
         await callback.answer(message, show_alert=True)
         return
 
+    request_stock_scan()
     await callback.answer("PayPal восстановлен")
     deleted_tags = await list_paypal_tags("deleted")
     counts = await get_paypal_database_counts()
@@ -6499,6 +6453,8 @@ async def paypal_mark_status_handler(callback: CallbackQuery) -> None:
         tid, status,
         expected_status="gestoppt" if filter_name == "gestoppt" and status == "available" else None,
     )
+    if tag and status == "available":
+        request_stock_scan()
     if filter_name == "gestoppt":
         await callback.answer("Статус обновлён" if tag else "Статус PayPal уже изменился")
         await _show_gestop_dates(callback)

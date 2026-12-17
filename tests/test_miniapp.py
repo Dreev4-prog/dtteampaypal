@@ -466,6 +466,37 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data['summary']['available'],105)
         self.assertTrue(any(e['title']=='Оплата возвращена' for e in data['events']))
 
+    async def test_stock_wait_from_web_app_delivers_localized_private_bot_alert(self):
+        from types import SimpleNamespace
+        from sqlalchemy import update
+        from app import stock_warmup
+
+        async with db.SessionLocal() as session, session.begin():
+            await session.execute(update(db.PaypalTag).where(db.PaypalTag.status == "available").values(status="deleted"))
+        for uid, lang, label in ((1, "ru", "Уведомить о пополнении"), (2, "en", "Notify me when available")):
+            await db.set_user_language(uid, lang)
+            await self.login(uid)
+            await self.act(nav="paypal_request")
+            await self.act(action=self.button(label))
+        self.assertEqual(await db.list_paypal_stock_waiters("male"), [1, 2])
+        self.fake.calls.clear()
+        await db.add_paypal_tag("@Fresh")
+        context = SimpleNamespace(user=SimpleNamespace(id=2))
+        token = web_context.set(context)
+        try:
+            self.assertEqual(await stock_warmup.notify_stock_after_replenishment(self.bot, "male"), 2)
+            self.assertIs(web_context.get(), context)
+        finally:
+            web_context.reset(token)
+        messages = [m for m in self.fake.calls if m.__api_method__ == "sendMessage"]
+        self.assertEqual([m.chat_id for m in messages], [1, 2])
+        self.assertIn("СНОВА ДОСТУПНЫ", messages[0].text)
+        self.assertIn("AVAILABLE AGAIN", messages[1].text)
+        self.assertNotRegex(messages[1].text, "[А-Яа-яЁё]")
+        for m in messages:
+            self.assertEqual(m.reply_markup.inline_keyboard[0][0].callback_data, "paypal_request")
+        self.assertEqual(await db.list_paypal_stock_waiters("male"), [])
+
     async def test_request_minimum_gender_photo_and_no_duplicate(self):
         await self.login()
         await self.act(nav='paypal_request')

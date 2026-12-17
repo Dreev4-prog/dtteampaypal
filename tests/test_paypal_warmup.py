@@ -248,6 +248,7 @@ class PayPalWarmupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await db.get_paypal_tag(gestop.id)).status, 'gestoppt')
 
     async def test_subscribers_not_notified_early_then_once_after_maturity(self):
+        await db.set_work_enabled(True)
         await db.add_paypal_tag('@Delayed', delay_hours=24)
         await db.subscribe_paypal_stock_waitlist(1, 'male')
         bot = SimpleNamespace(send_message=AsyncMock())
@@ -262,6 +263,7 @@ class PayPalWarmupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await db.count_available_tags(), 1)
 
     async def test_notice_failure_does_not_block_or_reset_ready_stock(self):
+        await db.set_work_enabled(True)
         tag, _ = await db.add_paypal_tag('@ReadyDespiteFailure', delay_hours=24)
         self.now += timedelta(hours=24)
         with self.assertRaises(RuntimeError):
